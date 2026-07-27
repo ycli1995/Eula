@@ -122,6 +122,12 @@ testDE.CsparseMatrix <- function(
       cells.2 = cells.2,
       ...
     ),
+    "edgeR" = differEdgeR(
+      object = object,
+      cells.1 = cells.1,
+      cells.2 = cells.2,
+      ...
+    ),
     stop("Unknown test: ", test.use)
   )
   de.results0[rownames(de.results), colnames(de.results)] <- de.results
@@ -279,7 +285,7 @@ differTTest <- function(object, ...) {
 }
 
 #' @importFrom stats t.test
-#' 
+#'
 #' @export
 #' @method differTTest CsparseMatrix
 differTTest.CsparseMatrix <- function(object, cells.1, cells.2, ...) {
@@ -309,7 +315,7 @@ differMAST <- function(object, ...) {
 }
 
 #' @importFrom stats as.formula relevel
-#' 
+#'
 #' @export
 #' @method differMAST matrix
 differMAST.matrix <- function(
@@ -392,7 +398,7 @@ differROC.CsparseMatrix <- function(object, cells.1, cells.2, ...) {
       label.ordering = 0:1
     )
     perf.use <- ROCR::performance(
-      prediction.obj = prediction.use, 
+      prediction.obj = prediction.use,
       measure = "auc"
     )
     round(perf.use@y.values[[1]], digits = 3)
@@ -432,8 +438,8 @@ differDESeq2.matrix <- function(object, cells.1, cells.2, ...) {
   res0$p_val <- 1
   countData <- .check_subset_cells(object, cells = c(cells.1, cells.2))
   group.info <- .deseq2_group_info(
-    mat = countData, 
-    cells.1 = cells.1, 
+    mat = countData,
+    cells.1 = cells.1,
     cells.2 = cells.2
   )
   features <- rownames(object)[Matrix::rowSums(object > 0) == ncol(object)]
@@ -501,6 +507,72 @@ differDESeq2.CsparseMatrix <- function(object, cells.1, cells.2, ...) {
     ...
   )
   res <- data.frame(p_val = res$pvalue, row.names = rownames(res))
+  res
+}
+
+#' @export differEdgeR
+differEdgeR <- function(object, ...) {
+  UseMethod("differEdgeR", object)
+}
+
+#' @export
+#' @method differEdgeR matrix
+differEdgeR.matrix <- function(object, cells.1, cells.2, ...) {
+  if (!requireNamespace("edgeR", quietly = TRUE)) {
+    stop(
+      "Please install edgeR - learn more at ",
+      "https://bioconductor.org/packages/release/bioc/html/edgeR.html"
+    )
+  }
+  res0 <- data.frame(row.names = rownames(object))
+  res0$p_val <- 1
+  countData <- .check_subset_cells(object, cells = c(cells.1, cells.2))
+  group.info <- .deseq2_group_info(
+    mat = countData,
+    cells.1 = cells.1,
+    cells.2 = cells.2
+  )
+  features <- rownames(object)[Matrix::rowSums(object > 0) == ncol(object)]
+  countData <- .check_subset_features(countData, features = features)
+  res <- .edgeR_matrix(
+    countData = as.matrix(countData),
+    group = group.info$group,
+    ...
+  )
+  res0[rownames(res), "p_val"] <- res$p_val
+  res0
+}
+
+#' @export
+#' @method differEdgeR CsparseMatrix
+differEdgeR.CsparseMatrix <- function(object, cells.1, cells.2, ...) {
+  differEdgeR.matrix(
+    object = object,
+    cells.1 = cells.1,
+    cells.2 = cells.2,
+    ...
+  )
+}
+
+#' @importFrom stats model.matrix
+.edgeR_matrix <- function(countData, group, bcv = 0.1, ...) {
+  dge <- edgeR::DGEList(countData, group = group)
+  dge <- edgeR::calcNormFactors(dge)
+  if (any(table(group) < 2)) {
+    single.group <- paste(names(group[table(group) < 2]), collapse = ", ")
+    fastWarn(
+      "The following groups has fewer than 2 samples: ", single.group, ". ",
+      "The dispersion is forced to ", bcv^2
+    )
+    dge <- edgeR::exactTest(dge, dispersion = bcv^2)
+  } else {
+    design <- model.matrix(~group)
+    dge <- edgeR::estimateDisp(dge, design = design, robust = TRUE)
+    dge <- edgeR::glmFit(dge, design = design, ...)
+    dge <- edgeR::glmLRT(dge)
+  }
+  res <- as.data.frame(edgeR::topTags(dge, n = nrow(countData)))
+  res <- data.frame(p_val = res$PValue, row.names = rownames(res))
   res
 }
 

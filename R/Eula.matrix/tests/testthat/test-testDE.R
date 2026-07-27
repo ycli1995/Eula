@@ -126,3 +126,32 @@ test_that("differDESeq2 works", {
   )
   test_de_helper(obj, "DESeq2", slot = "counts")
 })
+
+test_that("differEdgeR works", {
+  skip_if_not_installed("Seurat")
+  skip_if_not_installed("SeuratObject")
+  skip_if_not_installed("edgeR")
+
+  obj <- SeuratObject::pbmc_small
+  m <- SeuratObject::GetAssayData(
+    obj[[SeuratObject::DefaultAssay(obj)]],
+    "counts"
+  )
+  obj[[SeuratObject::DefaultAssay(obj)]] <- SeuratObject::SetAssayData(
+    obj[[SeuratObject::DefaultAssay(obj)]],
+    "counts",
+    as.matrix(m) + 1
+  )
+  m <- SeuratObject::GetAssayData(obj[[Seurat::DefaultAssay(obj)]], "counts")
+  cells.1 <- colnames(m)[SeuratObject::Idents(obj) == "0"]
+  cells.2 <- colnames(m)[SeuratObject::Idents(obj) == "1"]
+  res <- differEdgeR(m, cells.1 = cells.1, cells.2 = cells.2)
+
+  ## Pseduobulk expression
+  obj <- SeuratObject::pbmc_small
+  m <- Seurat::AggregateExpression(obj)[[1]]
+  expect_warning(
+    res <- differEdgeR(m, cells.1 = "g0", cells.2 = "g1")
+  )
+})
+
