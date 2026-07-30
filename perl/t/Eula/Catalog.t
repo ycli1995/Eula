@@ -2,7 +2,7 @@ use strict;
 use warnings;
 use Test::More;
 use FindBin qw($Bin);
-use lib "$Bin/../lib";
+use lib "$Bin/../../lib";
 use Eula::Catalog;
 
 subtest 'dump_catalog with single level' => sub {

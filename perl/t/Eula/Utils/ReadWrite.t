@@ -2,7 +2,7 @@ use strict;
 use warnings;
 use Test::More;
 use FindBin qw($Bin);
-use lib "$Bin/../../lib";
+use lib "$Bin/../../../lib";
 use Eula::Utils::ReadWrite;
 use File::Temp qw(tempdir);
 use YAML;
@@ -119,6 +119,74 @@ subtest 'read_table' => sub {
         [['skip1'], ['keep1'], ['keep3']],
         'read_table skips lines with comma-separated indices'
     );
+};
+
+# Test read_shell
+subtest 'read_shell' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+    my $tmp_file = "$tmp_dir/test_shell.sh";
+
+    open my $fh, '>', $tmp_file or die;
+    print $fh <<'EOF';
+#!/bin/bash
+set -e
+echo "hello world"
+# This is a comment
+ls -la
+# Another comment
+echo "done"
+EOF
+    close $fh;
+
+    my $cmds = read_shell($tmp_file);
+    is_deeply(
+        $cmds,
+        ['echo "hello world"', 'ls -la', 'echo "done"'],
+        'read_shell reads commands, filtering shebang, set -e, and comments'
+    );
+};
+
+# Test write_shell
+subtest 'write_shell' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+    my $tmp_file = "$tmp_dir/test_write_shell.sh";
+
+    my $cmds = [
+        'echo "task 1"',
+        'mkdir -p output',
+        'echo "task 2"',
+    ];
+
+    write_shell($tmp_file, $cmds);
+    ok(-e $tmp_file, 'write_shell creates file');
+
+    my $content = read_lines($tmp_file);
+    is($content->[0], '#!/bin/bash', 'write_shell adds shebang');
+    is($content->[1], 'set -e', 'write_shell adds set -e');
+    is($content->[2], $cmds->[0], 'write_shell writes command 1');
+    is($content->[3], $cmds->[1], 'write_shell writes command 2');
+    is($content->[4], $cmds->[2], 'write_shell writes command 3');
+};
+
+# Test write_shell with skip_patterns
+subtest 'write_shell with skip_patterns' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+    my $tmp_file = "$tmp_dir/test_filtered_shell.sh";
+
+    my $cmds = [
+        'echo "keep me"',
+        'rm -rf /tmp/junk',
+        'echo "keep me too"',
+        'rm -rf /var/tmp',
+    ];
+
+    write_shell($tmp_file, $cmds, {skip_patterns => ['rm -rf']});
+    ok(-e $tmp_file, 'write_shell creates file with skip_patterns');
+
+    my $content = read_lines($tmp_file);
+    is(scalar @$content, 4, 'write_shell skips filtered commands (2 kept + shebang + set -e)');
+    is($content->[2], 'echo "keep me"', 'write_shell keeps non-matching command 1');
+    is($content->[3], 'echo "keep me too"', 'write_shell keeps non-matching command 2');
 };
 
 done_testing();

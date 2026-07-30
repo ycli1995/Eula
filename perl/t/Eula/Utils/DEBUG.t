@@ -1,8 +1,8 @@
 use strict;
 use warnings;
-use Test::More tests => 14;
+use Test::More;
 use FindBin qw($Bin);
-use lib "$Bin/../../lib";
+use lib "$Bin/../../../lib";
 use Eula::Utils::DEBUG;
 use Eula::Catalog;
 
@@ -185,6 +185,62 @@ subtest 'require_opt' => sub {
         $@,
         qr/Expected a reference of type 'HASH'/,
         'require_opt dies for non-hashref'
+    );
+};
+
+# Test require_defined_opt
+subtest 'require_defined_opt' => sub {
+    plan tests => 4;
+
+    my $opts = {key1 => 'value1', key2 => undef, key3 => 0};
+    is(
+        require_defined_opt($opts, 'key1'),
+        'value1',
+        'require_defined_opt returns value for defined key'
+    );
+
+    is(
+        require_defined_opt($opts, 'key3'),
+        0,
+        'require_defined_opt returns 0 (defined but false)'
+    );
+
+    eval { require_defined_opt($opts, 'key2'); };
+    like(
+        $@,
+        qr/is required to be defined in function/,
+        'require_defined_opt dies for key with undef value'
+    );
+
+    eval { require_defined_opt('not_hash', 'key'); };
+    like(
+        $@,
+        qr/Expected a reference of type 'HASH'/,
+        'require_defined_opt dies for non-hashref'
+    );
+};
+
+# Test check_keys_required
+subtest 'check_keys_required' => sub {
+    plan tests => 3;
+
+    my $opts = {key1 => 'val1', key2 => 'val2', key3 => ''};
+
+    eval { check_keys_required($opts, 'key1', 'key2'); };
+    is($@, '', 'check_keys_required passes when all keys are present and non-empty');
+
+    eval { check_keys_required($opts, 'key1', 'key3'); };
+    like(
+        $@,
+        qr/Required key 'key3' not found/,
+        'check_keys_required dies for key with empty string value'
+    );
+
+    eval { check_keys_required($opts, 'nonexistent'); };
+    like(
+        $@,
+        qr/Required key 'nonexistent' not found/,
+        'check_keys_required dies for missing key'
     );
 };
 

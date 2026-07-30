@@ -2,7 +2,7 @@ use strict;
 use warnings;
 use Test::More;
 use FindBin qw($Bin);
-use lib "$Bin/../../lib";
+use lib "$Bin/../../../lib";
 use Eula::Utils::Options;
 use File::Temp qw(tempdir);
 
@@ -97,6 +97,32 @@ subtest 'norm_option_array' => sub {
         ['/non/existent/path.txt'],
         'norm_option_array treats non-existent file as scalar'
     );
+};
+
+# Test get_options_from_args
+subtest 'get_options_from_args' => sub {
+    plan tests => 9;
+
+    # Test basic key-value pairs
+    my %opts = get_options_from_args('-key1', 'value1', '-key2', 'value2');
+    is($opts{key1}, 'value1', 'get_options_from_args parses key-value pair 1');
+    is($opts{key2}, 'value2', 'get_options_from_args parses key-value pair 2');
+    is_deeply($opts{ARGV}, [], 'get_options_from_args stores empty ARGV when no positional args');
+
+    # Test boolean flag (key without value)
+    %opts = get_options_from_args('-flag', '-other', 'val');
+    is($opts{flag}, 'TRUE', 'get_options_from_args sets flag to TRUE');
+    is($opts{other}, 'val', 'get_options_from_args handles flag followed by key-value');
+
+    # Test positional arguments in ARGV
+    %opts = get_options_from_args('arg1', 'arg2', '-opt', 'val');
+    is_deeply($opts{ARGV}, ['arg1', 'arg2'], 'get_options_from_args collects positional args');
+    is($opts{opt}, 'val', 'get_options_from_args parses option after positional args');
+
+    # Test mixed: single positional arg, then options
+    %opts = get_options_from_args('input.txt', '-verbose');
+    is_deeply($opts{ARGV}, ['input.txt'], 'get_options_from_args with single positional arg');
+    is($opts{verbose}, 'TRUE', 'get_options_from_args handles flag after positional arg');
 };
 
 done_testing();
