@@ -14,7 +14,7 @@ use File::Remove qw/rm/;
 
 require Exporter;
 our @ISA = qw(Exporter);
-our @EXPORT = qw(cp_paths empty_dir real_path rm_paths);
+our @EXPORT = qw(cp_paths empty_dir find_paths real_path rm_paths);
 
 sub real_path {
 	my ($path, $opts) = @_;
@@ -54,6 +54,48 @@ sub empty_dir {
     }
     closedir($dh);
     return 1;
+}
+
+sub find_paths {
+	my ($dir, $pattern, $opts) = @_;
+
+	$opts //= {};
+	$opts->{recursive} //= 0;
+	$opts->{files_only} //= 0;
+
+	$dir = real_path($dir, {must_work => 1});
+
+	my @results;
+	_find_paths_recurse($dir, $pattern, $opts, \@results);
+
+	@results = sort @results;
+	return \@results;
+}
+
+sub _find_paths_recurse {
+	my ($dir, $pattern, $opts, $results) = @_;
+
+	opendir(my $dh, $dir) or stop("Cannot open directory $dir: $!");
+	my @entries = readdir($dh);
+	closedir($dh);
+
+	foreach my $entry (sort @entries) {
+		next if ($entry eq '.' || $entry eq '..');
+
+		my $full_path = "$dir/$entry";
+
+		if ($entry =~ /$pattern/) {
+			if ($opts->{files_only}) {
+				push @$results, $full_path if (-f $full_path);
+			} else {
+				push @$results, $full_path;
+			}
+		}
+
+		if ($opts->{recursive} && -d $full_path) {
+			_find_paths_recurse($full_path, $pattern, $opts, $results);
+		}
+	}
 }
 
 1;

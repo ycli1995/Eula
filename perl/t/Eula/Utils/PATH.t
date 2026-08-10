@@ -156,4 +156,63 @@ subtest 'empty_dir' => sub {
     like($@, qr/Cannot open directory/, 'empty_dir dies for non-existent directory');
 };
 
+# Test find_paths
+subtest 'find_paths' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    # Create test directory structure
+    my $data_dir = "$tmp_dir/data";
+    mkdir $data_dir;
+    mkdir "$data_dir/sub1";
+    mkdir "$data_dir/sub2";
+
+    # Create files
+    open my $fh, '>', "$data_dir/file_a.txt" or die; close $fh;
+    open $fh, '>', "$data_dir/file_b.txt" or die; close $fh;
+    open $fh, '>', "$data_dir/data_a.csv" or die; close $fh;
+    open $fh, '>', "$data_dir/sub1/nested_a.txt" or die; close $fh;
+    open $fh, '>', "$data_dir/sub1/nested_b.log" or die; close $fh;
+    open $fh, '>', "$data_dir/sub2/other.txt" or die; close $fh;
+
+    # Test 1: non-recursive, all matching items (files + dirs)
+    my $results = find_paths($data_dir, qr/^sub/);
+    is_deeply(
+        $results,
+        [map { "$data_dir/$_" } sort qw(sub1 sub2)],
+        'find_paths non-recursive matches directories'
+    );
+
+    # Test 2: non-recursive, files_only
+    $results = find_paths($data_dir, qr/\.txt$/, {files_only => 1});
+    is_deeply(
+        $results,
+        [map { "$data_dir/$_" } sort qw(file_a.txt file_b.txt)],
+        'find_paths files_only filters out directories'
+    );
+
+    # Test 3: recursive, all items
+    $results = find_paths($data_dir, qr/\.txt$/, {recursive => 1});
+    is_deeply(
+        $results,
+        [map { "$data_dir/$_" } sort qw(file_a.txt file_b.txt sub1/nested_a.txt sub2/other.txt)],
+        'find_paths recursive finds nested files'
+    );
+
+    # Test 4: recursive + files_only
+    $results = find_paths($data_dir, qr/nested/, {recursive => 1, files_only => 1});
+    is_deeply(
+        $results,
+        [map { "$data_dir/$_" } sort qw(sub1/nested_a.txt sub1/nested_b.log)],
+        'find_paths recursive + files_only finds only nested files'
+    );
+
+    # Test 5: no matches
+    $results = find_paths($data_dir, qr/nonexistent/);
+    is_deeply($results, [], 'find_paths returns empty array when no matches');
+
+    # Test 6: non-existent directory dies
+    eval { find_paths("$tmp_dir/nonexistent", qr/.*/); };
+    like($@, qr/No such file or directory/, 'find_paths dies on non-existent directory');
+};
+
 done_testing();
