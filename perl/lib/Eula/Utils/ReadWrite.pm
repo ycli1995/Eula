@@ -6,7 +6,7 @@ use warnings;
 use File::Basename qw/dirname/;
 
 use lib dirname(__FILE__)."/../../vendor/lib/perl5";
-use YAML;
+use YAML::PP;
 
 use Eula::Utils::DEBUG qw/check_ref get_omits stop/;
 use Eula::Utils::PATH qw/real_path/;
@@ -58,15 +58,22 @@ sub read_yaml {
 	my ($file) = @_;
 	$file = real_path($file, {must_work => 1});
 
-	my $config = YAML::LoadFile($file);
+	my $pp = YAML::PP->new(
+		preserve => YAML::PP::Common::PRESERVE_ORDER
+	);
+    my $config = $pp->load_file($file);
 	return $config;
 }
 
 sub write_yaml {
 	my ($file, $config) = @_;
 
+	my $pp = YAML::PP->new(
+		preserve => YAML::PP::Common::PRESERVE_ORDER
+	);
+
 	open my $fh, ">", $file or stop($!);
-	print $fh YAML::Dump $config;
+	$pp->dump_file($fh, $config);
 	close $fh;
 }
 
