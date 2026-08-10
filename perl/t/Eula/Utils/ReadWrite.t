@@ -74,6 +74,18 @@ subtest 'write_yaml and read_yaml' => sub {
     write_yaml($tmp_file, $array_config);
     $read_config = read_yaml($tmp_file);
     is_deeply($read_config, $array_config, 'read_yaml reads array yaml');
+
+    # Test that read_yaml preserves key order as written in the file
+    open my $fh, '>', $tmp_file or die;
+    print $fh "---\nfirst: 1\nsecond: 2\nthird: 3\nfourth: 4\n";
+    close $fh;
+    $read_config = read_yaml($tmp_file);
+    my @keys = keys %{$read_config};
+    is_deeply(
+        \@keys,
+        ['first', 'second', 'third', 'fourth'],
+        'read_yaml preserves key order'
+    );
 };
 
 # Test read_table
