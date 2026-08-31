@@ -271,7 +271,6 @@ sub add_page_break {
 #
 #  与 Menu 的区别：渲染时不要求调用者指定层级，而是根据
 #  Numbering 上下文自动判断应渲染为 Menu / SubMenu / SSubMenu。
-#  这替代了旧 GDHR::HTML::next_level_menu() 方法。
 #===============================================================================
 
 package EulaReport::Node::NextMenu;

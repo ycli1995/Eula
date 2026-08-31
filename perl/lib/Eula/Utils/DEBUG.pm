@@ -93,9 +93,7 @@ sub check_keys_required {
 sub require_opt {
     my ($opts, $key) = @_;
 
-    check_ref($opts, "HASH");
-
-    stop("<\$opts> must be a hashref") unless (ref($opts) eq 'HASH');
+    check_ref($opts, "HASH");   # 非 HASH 引用时 check_ref 已 stop，无需重复校验
 
     return $opts->{$key} if (exists $opts->{$key});
 
@@ -107,9 +105,7 @@ sub require_opt {
 sub require_defined_opt {
     my ($opts, $key) = @_;
 
-    check_ref($opts, "HASH");
-
-    stop("<\$opts> must be a hashref") unless (ref($opts) eq 'HASH');
+    check_ref($opts, "HASH");   # 非 HASH 引用时 check_ref 已 stop，无需重复校验
 
     return $opts->{$key} if (defined $opts->{$key});
 

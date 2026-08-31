@@ -49,18 +49,6 @@ sub sub_bar2 {
 	return ['touch ' . $p->path('dir2') . '/foobar2.txt'];
 }
 
-sub run_norun {
-	my $p = shift;
-	$p->add_step(
-		name     => 'nr',
-		executor => 'sh',
-		steps => [
-			{ name => 'a', commands => \&sub_bar1 },
-			{ name => 'b', commands => \&sub_bar2, norun => 1 },
-		],
-	);
-}
-
 sub run_mixed {
 	my $p = shift;
 	$p->add_step(
@@ -94,6 +82,20 @@ sub run_ten_steps {
 			],
 		);
 	}
+}
+
+# 空 cmds：数组引用形式（跳过）与 coderef 返回空（跳过）
+sub run_empty_cmds {
+	my $p = shift;
+	$p->add_step(
+		name  => 'empty',
+		executor => 'sh',
+		steps => [
+			{ name => 'a', commands => [] },              # 空数组引用：跳过
+			{ name => 'b', commands => sub { return [] } }, # coderef 返回空：跳过
+			{ name => 'c', commands => \&sub_single },     # 正常：生成
+		],
+	);
 }
 
 sub sub_single {
@@ -136,7 +138,7 @@ subtest 'full run generates scripts' => sub {
 	my $all = read_file("$tmp_dir/out/shell/ALLSTEP.sh");
 	like($all, qr{sh \S+/step/TEST_1_Step1_foo\.sh}, 'ALLSTEP submits run script');
 
-	ok(-e "$tmp_dir/out/shell/All_steps.sh", 'All_steps written');
+	ok(!-e "$tmp_dir/out/shell/All_steps.sh", 'no All_steps.sh (only ALLSTEP generated)');
 
 	ok(-e "$tmp_dir/out/shell/TEST_1.pipeout.clear.sh", 'clean script written');
 	my $clear = read_file("$tmp_dir/out/shell/TEST_1.pipeout.clear.sh");
@@ -147,6 +149,70 @@ subtest 'full run generates scripts' => sub {
 		"mkdir -p $tmp_dir/out/upload",
 		"ln -sf $tmp_dir/out/dir2/foobar2.txt $tmp_dir/out/upload",
 	], 'upload commands accumulated');
+};
+
+subtest 'empty cmds sub-step is skipped' => sub {
+	my $tmp_dir = tempdir(CLEANUP => 1);
+	write_yaml("$tmp_dir/conf.yaml", "version : '1.0'\nproject_id : TEST_1\n");
+
+	my $p = Eula::Pipeline->new({
+		argv      => [ "$tmp_dir/conf.yaml", "$tmp_dir/out" ],
+		no_record => 1,
+		clean     => 0,
+	});
+
+	my $died = eval { $p->run(\&run_empty_cmds); 1; };
+	ok($died, 'empty cmds sub-steps do not die');
+
+	ok(!-e "$tmp_dir/out/shell/Step1/1.a.sh", 'empty arrayref sub-step: no script');
+	ok(!-e "$tmp_dir/out/shell/Step1/2.b.sh", 'coderef returning empty: no script');
+	ok(-e "$tmp_dir/out/shell/Step1/1.c.sh", 'non-empty sub-step still generated');
+	ok(!-e "$tmp_dir/out/shell/Step1/2.c.sh", 'empty sub-steps do not consume numbering');
+
+	my $run = read_file("$tmp_dir/out/shell/step/TEST_1_Step1_empty.sh");
+	like($run, qr{1\.c\.sh}, 'run script submits only non-empty sub-step');
+	unlike($run, qr{1\.a\.sh}, 'empty arrayref sub-step not submitted');
+	unlike($run, qr{2\.b\.sh}, 'coderef-empty sub-step not submitted');
+};
+
+subtest 'record file via record_file option' => sub {
+	my $tmp_dir = tempdir(CLEANUP => 1);
+	write_yaml("$tmp_dir/conf.yaml", "version : '1.0'\nproject_id : TEST_1\n");
+
+	# 未设置 record_file：不写任何记录文件（也不会写入 outdir）
+	my $p = Eula::Pipeline->new({
+		argv   => [ "$tmp_dir/conf.yaml", "$tmp_dir/out" ],
+		clean  => 0,
+	});
+	$p->run(\&run_foo);
+	ok(!-e "$tmp_dir/out/.pipeline_record.txt", 'no record written into outdir by default');
+	ok(!-e "$tmp_dir/calls.log", 'no record file without record_file option');
+
+	# 设置 record_file：写入指定文件（统一调用日志，不在流程目录内）
+	my $rec = "$tmp_dir/calls.log";
+	my $p2 = Eula::Pipeline->new({
+		argv        => [ "$tmp_dir/conf.yaml", "$tmp_dir/out2" ],
+		clean       => 0,
+		record_file => $rec,
+	});
+	$p2->run(\&run_foo);
+
+	ok(-e $rec, 'record file written to specified path');
+	ok(!-e "$tmp_dir/out2/.pipeline_record.txt", 'no record inside pipeline outdir');
+	my $content = read_file($rec);
+	like($content, qr/\Q+-+-+-+\E\n/, 'record header present');
+	like($content, qr/\Q$tmp_dir\E\/out2\n/, 'record contains outdir');
+	like($content, qr/\Q$^X\E/, 'record contains perl path');
+
+	# 追加模式：再次运行不覆盖
+	my $p3 = Eula::Pipeline->new({
+		argv        => [ "$tmp_dir/conf.yaml", "$tmp_dir/out3" ],
+		clean       => 0,
+		record_file => $rec,
+	});
+	$p3->run(\&run_foo);
+	my $content2 = read_file($rec);
+	ok((() = $content2 =~ /\Q+-+-+-+\E/g) == 2, 'record file appends across runs');
 };
 
 subtest 'clean flag=2 requires public dirs' => sub {
@@ -183,8 +249,8 @@ subtest 'default project_id applied' => sub {
 	});
 	$p->run(\&run_foo);
 
-	is($p->conf->{project_id}, 'GDR0000_std_1', 'default project_id applied');
-	ok(-e "$tmp_dir/out/shell/step/GDR0000_std_1_Step1_foo.sh", 'run script uses default id');
+    is($p->conf->{project_id}, 'DEMO_std_1', 'default project_id applied');
+    ok(-e "$tmp_dir/out/shell/step/DEMO_std_1_Step1_foo.sh", 'run script uses default id');
 };
 
 subtest 'unsupported version dies' => sub {
@@ -233,23 +299,6 @@ subtest 'missing software stops pipeline' => sub {
 	});
 	my $died = eval { $p->run(\&run_foo); 1; };
 	ok(!$died, 'missing software stops pipeline');
-};
-
-subtest 'norun writes script but skips submit' => sub {
-	my $tmp_dir = tempdir(CLEANUP => 1);
-	write_yaml("$tmp_dir/conf.yaml", "version : '1.0'\nproject_id : TEST_1\n");
-
-	my $p = Eula::Pipeline->new({
-		argv => [ "$tmp_dir/conf.yaml", "$tmp_dir/out" ],
-		no_record => 1,
-		clean     => 0,
-	});
-	$p->run(\&run_norun);
-
-	ok(-e "$tmp_dir/out/shell/Step1/2.b.sh", 'norun step script still written');
-	my $run = read_file("$tmp_dir/out/shell/step/TEST_1_Step1_nr.sh");
-	like($run, qr{1\.a\.sh}, 'normal step submitted');
-	unlike($run, qr{2\.b\.sh}, 'norun step not submitted');
 };
 
 subtest 'executor at step and sub-step level with inheritance' => sub {

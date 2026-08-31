@@ -108,7 +108,7 @@ EulaReport — Perl HTML 报告生成框架
 
 =head1 DESCRIPTION
 
-EulaReport 是 Eula 项目中 GDHR 的下一代替代方案，
+EulaReport 是报告生成框架，
 采用"数据模型 → 编号 → 渲染 → 输出"的分层架构。
 
 =head2 五层架构
@@ -146,7 +146,5 @@ Description, FileList, TabGroup, PageBreak
 
 L<EulaReport::Config>, L<EulaReport::Numbering>, L<EulaReport::Resource>,
 L<EulaReport::Renderer::HTML>, L<EulaReport::Writer>
-
-L<GDHR> — 旧版报告模块，EulaReport 为其继任者。
 
 =cut

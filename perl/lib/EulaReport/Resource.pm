@@ -164,7 +164,7 @@ sub finalize {
 #---------------------------------------------------------------------------
 #  _write_pic_js() — 生成 pic.js
 #
-#  输出格式（兼容旧 GDHR 的前端 JS）：
+#  输出格式（兼容既有前端 JS）：
 #    getPic({
 #        "pvcontainer1": ["path1.png", "path2.png"],
 #        ...
@@ -298,7 +298,7 @@ Resource 以 Perl 数据结构收集图片路径和容器 ID。
 =item pic.js 生成
 
 C<finalize()> 使用 L<JSON> 模块将收集的图片数据序列化为 C<pic.js>，
-兼容旧 GDHR 报告的前端 JS 懒加载机制。
+兼容既有前端 JS 懒加载机制。
 
 =back
 

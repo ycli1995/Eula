@@ -13,7 +13,7 @@ use Eula::Utils::DEBUG qw(stop);
 #  这不是渲染——Numbering 只产出纯文本编号（如 "Fig 1-2-3"），
 #  不包含任何 HTML 标签或样式。HTML 格式化由 Renderer 负责。
 #
-#  编号规则（对齐旧 GDHR 行为）：
+#  编号规则：
 #    Menu        → "1", "2" ...
 #    SubMenu     → "1.1", "1.2" ...
 #    SSubMenu    → "1.1.1", "1.1.2" ...
@@ -134,7 +134,7 @@ sub _number_ssubmenu {
 
     $self->{_level} = 3;
     $self->{_ssubmenu_cnt}++;
-    # 注意: _img_cnt / _tab_cnt 不重置（对齐旧 GDHR 中被注释掉的逻辑）
+    # 注意: _img_cnt / _tab_cnt 不重置（历史行为：保留原被注释掉的逻辑）
 
     my $num = $self->{_menu_cnt} . '.'
             . $self->{_submenu_cnt} . '.'
@@ -265,7 +265,7 @@ apply() 深度优先遍历树一次，即可为所有节点注入编号，
 =item 显式层级追踪
 
 使用 C<_level> 状态变量明确追踪当前所在的菜单层级，
-替代旧 GDHR 中隐式的 C<which_menu()> 推断。
+替代隐式的 C<which_menu()> 推断。
 
 =item 计数器内聚
 
@@ -278,7 +278,7 @@ apply() 深度优先遍历树一次，即可为所有节点注入编号，
 
     进入 Menu     → submenu_cnt / ssubmenu_cnt / img_cnt / tab_cnt 归零
     进入 SubMenu  → ssubmenu_cnt / img_cnt / tab_cnt 归零
-    进入 SSubMenu → 不重置（历史行为：对齐旧 GDHR 被注释掉的逻辑）
+    进入 SSubMenu → 不重置（历史行为：保留原被注释掉的逻辑）
 
 =head2 编号格式
 

@@ -462,7 +462,7 @@ subtest 'ssubmenu does not reset img/tab counters' => sub {
     my ($imgC) = $ssm2->children;
 
     is($imgA->get('number'), 'Fig 1-1-1', 'image before ssubmenu');
-    # 历史行为：进入 SSubMenu 不重置 img/tab 计数器（对齐旧 GDHR 被注释掉的逻辑）
+    # 历史行为：进入 SSubMenu 不重置 img/tab 计数器
     is($imgB->get('number'), 'Fig 1-1-2', 'img counter continues across ssubmenu');
     is($imgC->get('number'), 'Fig 1-1-3', 'img counter still continues');
 };

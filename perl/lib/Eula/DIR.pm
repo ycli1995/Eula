@@ -193,41 +193,32 @@ sub _fd_one {
 }
 
 sub _fd_BFS {
-	my ($self, $name, $queue) = @_;
+	my ($self, $name) = @_;
 
-	$queue //= [];
-	my $out = undef;
-	foreach (@{$self->{_child_names}}) {
-		my $child = $self->{_child}->{$_};
-		if ($_ eq $name) {
-			$out = $child;
-			last;
+	# 迭代式 BFS：队列从根节点开始逐层出队检查，仅入队仍有子节点的节点。
+	my @queue = ($self);
+	while (@queue) {
+		my $node = shift @queue;
+		foreach (@{$node->{_child_names}}) {
+			my $child = $node->{_child}->{$_};
+			return $child if ($_ eq $name);
+			push @queue, $child if (keys %{$child->{_child}});
 		}
-		next unless (keys %{$child->{_child}});
-		push @{$queue}, $child;
 	}
-	return $out if (defined $out);
-
-	while (@{$queue}) {
-		my $child = shift @{$queue};
-		my $new_child = $child->_fd_BFS($name, $queue);
-		return $new_child if (defined $new_child);
-	}
-	return $out
+	return undef;
 }
 
 sub _fd_DFS {
 	my ($self, $name) = @_;
-	
-	my $out = undef;
+
 	foreach (@{$self->{_child_names}}) {
-		$out = $self->{_child}->{$_};
-		return $out if ($_ eq $name);
-		
-		$out = $out->_fd_DFS($name);
-		return $out if (defined $out);
+		my $child = $self->{_child}->{$_};
+		return $child if ($_ eq $name);
+
+		my $found = $child->_fd_DFS($name);
+		return $found if (defined $found);
 	}
-	return $out;
+	return undef;
 }
 
 # Relative path of this node against a base (default: the tree root path).

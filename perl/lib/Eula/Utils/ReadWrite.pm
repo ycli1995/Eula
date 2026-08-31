@@ -23,8 +23,6 @@ our @EXPORT = qw/
     write_yaml
 /;
 
-$YAML::Preserve = 1;
-
 sub read_lines {
 	my ($file, $opts) = @_;
 	$file = real_path($file, {must_work => 1});
@@ -54,23 +52,27 @@ sub write_lines {
 	close $fh;
 }
 
+# YAML::PP 构造 helper：开启 PRESERVE_ORDER 保持键序
+sub _yaml_pp {
+	my $pp = YAML::PP->new(
+		preserve => YAML::PP::Common::PRESERVE_ORDER
+	);
+	return $pp;
+}
+
 sub read_yaml {
 	my ($file) = @_;
 	$file = real_path($file, {must_work => 1});
 
-	my $pp = YAML::PP->new(
-		preserve => YAML::PP::Common::PRESERVE_ORDER
-	);
-    my $config = $pp->load_file($file);
+	my $pp = _yaml_pp();
+	my $config = $pp->load_file($file);
 	return $config;
 }
 
 sub write_yaml {
 	my ($file, $config) = @_;
 
-	my $pp = YAML::PP->new(
-		preserve => YAML::PP::Common::PRESERVE_ORDER
-	);
+	my $pp = _yaml_pp();
 
 	open my $fh, ">", $file or stop($!);
 	$pp->dump_file($fh, $config);

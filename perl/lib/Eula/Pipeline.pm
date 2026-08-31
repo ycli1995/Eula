@@ -9,13 +9,13 @@ use File::Copy qw/copy/;
 use Getopt::Long;
 
 use Eula::Utils::ReadWrite qw/read_yaml/;
-use Eula::Utils::DEBUG qw/check_ref stop/;
+use Eula::Utils::DEBUG qw/check_ref stop ftime/;
 use Eula::DIR;
 use Eula::Script;
 
 our $Version = '0.1';
 
-our $DefaultProjectID = 'GDR0000_std_1';
+our $DefaultProjectID = 'DEMO_std_1';
 
 sub new {
 	my ($class, $opts) = @_;
@@ -37,8 +37,9 @@ sub init {
 	$self->{_clean_dir}      = $opts->{clean_dir};       # flag=2 时必需（无默认值，外部传入）
 	$self->{_clean_deep_dir} = $opts->{clean_deep_dir};  # flag=2 时必需（无默认值，外部传入）
 	$self->{_no_record}      = $opts->{no_record} // 0;
+	$self->{_record_file}    = $opts->{record_file};   # 统一调用日志文件（可选，未设置则不记录）
 	$self->{_verbose}        = $opts->{verbose}   // 0;
-	$self->{_auto_pipe}      = $opts->{auto_pipe} // 0;
+	$self->{_auto_pipe}      = $opts->{auto_pipe} // 0;   # 预留：当前仅保存，流程逻辑未使用
 	$self->{_executor}       = $opts->{executor} // 'sh';
 	$self->{_save_steps}     = $opts->{save_steps} // 0;
 	$self->{_start_step}     = $opts->{start_step} // 1;
@@ -79,18 +80,14 @@ sub _parse_argv {
 
 	# 先初始化所有声明选项的默认值（无论是否有命令行参数）
 	for my $spec (keys %{$self->{_options_spec}}) {
-		my $key = (split /\|/, $spec)[0];
-		$key =~ s/[=:].*$//;   # 去掉 Getopt::Long 类型后缀（如 =s、:i）
-		$self->{_opts}{$key} = $self->{_options_spec}{$spec};
+		$self->{_opts}{ $self->_spec_key($spec) } = $self->{_options_spec}{$spec};
 	}
 
 	return unless (@{$argv});
 
 	my %getopts;
 	for my $spec (keys %{$self->{_options_spec}}) {
-		my $key = (split /\|/, $spec)[0];
-		$key =~ s/[=:].*$//;
-		$getopts{$spec} = \$self->{_opts}{$key};
+		$getopts{$spec} = \$self->{_opts}{ $self->_spec_key($spec) };
 	}
 
 	Getopt::Long::GetOptionsFromArray($argv, %getopts)
@@ -101,6 +98,17 @@ sub _parse_argv {
 
 	stop('Eula::Pipeline: unexpected extra arguments: ' . join(' ', @{$argv}))
 		if (@{$argv});
+}
+
+# 从 Getopt::Long spec 中提取选项名（取第一个名字并去掉类型后缀）：
+#   'sample=s'    -> 'sample'
+#   'threads|t=i' -> 'threads'
+sub _spec_key {
+	my ($self, $spec) = @_;
+
+	my $key = (split /\|/, $spec)[0];
+	$key =~ s/[=:].*$//;   # 去掉 Getopt::Long 类型后缀（如 =s、:i）
+	return $key;
 }
 
 # 打印命令行用法帮助（@ARGV 为空数组，即无命令行参数时自动调用）。
@@ -306,7 +314,7 @@ sub backup_shell {
 ###### 脚本生成 ##########
 ##########################
 
-# add_step(name =>, executor =>, steps => [ {name, executor, commands, filename, norun} ])
+# add_step(name =>, executor =>, steps => [ {name, executor, commands, filename} ])
 sub add_step {
 	my ($self, %opts) = @_;
 
@@ -326,31 +334,17 @@ sub add_step {
 	$shell_node->add($step, { mkdir => 1 });
 	my $step_node = $shell_node->fd($step);
 
+	# 逐个写子步骤脚本并收集提交行；空命令的子步骤不产生提交行。
+	# q 为子脚本编号，仅在真正写出脚本时递增（空子步骤不消耗编号）。
 	my $q = 0;
 	my @run_cmds;
 	for my $sub (@{$sub_steps}) {
 		check_ref($sub, 'HASH');
 
 		my $s_executor = $sub->{executor} // $executor;   # 子步骤默认继承 Step 级
-		my $s_sub      = $sub->{commands};
-		my $s_norun    = $sub->{norun} // 0;
-
-		stop('Eula::Pipeline::add_step: <commands> must be a coderef.')
-			unless (ref $s_sub eq 'CODE');
-
-		my @got = $s_sub->($self);
-		my @cmds = (@got == 1 && ref($got[0]) eq 'ARRAY') ? @{$got[0]} : @got;
-		next unless @cmds;
-
-		$q++;
-		my $s_name = $sub->{name} // $q;
-		my $scriptname = $sub->{filename} // $step_node->path() . "/$q.$s_name.sh";
-
-		Eula::Script->new({ file => $scriptname, cmds => \@cmds })->write();
-
-		next if $s_norun;   # norun：写出脚本但不在 run 脚本中提交
-
-		push @run_cmds, $self->_submit($s_executor, $scriptname);
+		my ($next_q, $submit) = $self->_write_substep($step_node, $sub, $s_executor, $q);
+		$q = $next_q;
+		push @run_cmds, $submit if (defined $submit);
 	}
 	stop("Eula::Pipeline::add_step: no runnable commands for step <$run_name>.")
 		unless @run_cmds;
@@ -366,6 +360,40 @@ sub add_step {
 	my $cmd = $self->_submit($executor, $run_shell);
 	push @{$self->{_allstep_lines}}, $cmd;
 	return $cmd;
+}
+
+# 写出单个子步骤脚本，返回 (下一编号, 提交行)：
+#   - 空命令：跳过（不生成脚本、不报错），编号不变，返回 ($q, undef)
+#   - 正常：写出脚本并返回提交行，编号 +1，返回 ($q + 1, $submit)
+sub _write_substep {
+	my ($self, $step_node, $sub, $executor, $q) = @_;
+
+	my @cmds = $self->_sub_cmds($sub);
+	return ($q, undef) unless @cmds;   # 空命令：跳过该子步骤（不生成脚本、不报错）
+
+	my $n = $q + 1;                     # 空子步骤不消耗编号，实际编号为 q+1
+	my $s_name = $sub->{name} // $n;
+	my $scriptname = $sub->{filename} // $step_node->path() . "/$n.$s_name.sh";
+
+	Eula::Script->new({ file => $scriptname, cmds => \@cmds })->write();
+
+	my $submit = $self->_submit($executor, $scriptname);
+	return ($n, $submit);
+}
+
+# 解析子步骤的 <commands>（coderef 返回命令列表/数组引用，或直接数组引用）为命令列表。
+sub _sub_cmds {
+	my ($self, $sub) = @_;
+
+	my $cmds = $sub->{commands};
+	if (ref($cmds) eq 'CODE') {
+		my @got = $cmds->($self);
+		return (@got == 1 && ref($got[0]) eq 'ARRAY') ? @{$got[0]} : @got;
+	}
+	if (ref($cmds) eq 'ARRAY') {
+		return @{$cmds};
+	}
+	stop('Eula::Pipeline::add_step: <commands> must be a coderef or arrayref.');
 }
 
 # 执行者字符串：由流程编写者给出完整命令前缀（如 'sh'、'/opt/qsub -q all.q -l mf=20G'）。
@@ -390,27 +418,14 @@ sub generate_allstep {
 		$self->$step_sub();
 	}
 
+	# 只生成 ALLSTEP.sh（全部 run 脚本提交命令的汇总），
+	# 不再额外生成 All_steps.sh 副本。
 	my $shell_dir = $shell_node->path();
 	Eula::Script->new({
 		file => "$shell_dir/ALLSTEP.sh",
 		cmds => $self->{_allstep_lines},
 	})->write();
 
-	# All_steps.sh：合并各 Step 保存的脚本，否则复制 ALLSTEP.sh
-	my $step_dir = $shell_node->fd('step')->path();
-	my @parts = glob "$step_dir/All_steps*sh";
-	if (@parts) {
-		open my $out, '>', "$shell_dir/All_steps.sh" or stop($!);
-		for my $part (@parts) {
-			open my $in, '<', $part or stop($!);
-			my @lines = <$in>;
-			print $out @lines;
-			close $in;
-		}
-		close $out;
-	} else {
-		copy("$shell_dir/ALLSTEP.sh", "$shell_dir/All_steps.sh");
-	}
 	return $self;
 }
 
@@ -428,19 +443,17 @@ sub output_clean {
 sub record {
 	my ($self) = @_;
 
-	open my $fh, '>>', "$self->{_outdir}/.pipeline_record.txt" or return 0;
+	# 统一调用日志：仅当流程开发者显式传入 record_file 时记录（追加模式），
+	# 不写入生成的流程目录（outdir）。
+	return 0 unless (defined $self->{_record_file} && $self->{_record_file} ne '');
+
+	open my $fh, '>>', $self->{_record_file} or return 0;
 	print $fh "+-+-+-+\n";
-	print $fh "[", $self->_time(), "][$ENV{USER}]\n";
+	print $fh "[", ftime(1), "][$ENV{USER}]\n";
 	print $fh "$self->{_outdir}\n";
 	print $fh join(' ', $^X, $0, @ARGV), "\n";
 	close $fh;
 	return 1;
-}
-
-sub _time {
-	my ($self) = @_;
-	my ($s, $m, $h, $d, $mon, $y) = localtime(time);
-	return sprintf '%04d-%02d-%02d %02d:%02d:%02d', $y + 1900, $mon + 1, $d, $h, $m, $s;
 }
 
 ##########################
@@ -454,6 +467,7 @@ use warnings;
 
 use File::Copy qw/copy/;
 
+use Eula::Utils::ReadWrite qw/write_lines/;
 use Eula::Utils::DEBUG qw/stop/;
 
 sub new {
@@ -492,10 +506,10 @@ sub output {
 
 	my $clear = "$outdir/$self->{_name}.pipeout.clear.sh";
 	my $deep  = "$outdir/$self->{_name}.pipeout.deepclear.sh";
-	$self->_write($clear, $self->{_clean});
-	$self->_write($deep, $self->{_deepclean});
+	write_lines($clear, $self->{_clean});
+	write_lines($deep,  $self->{_deepclean});
 
-	if ($flag eq '2') {
+	if ($flag == 2) {   # 与上方 $flag == 0 统一为数值比较
 		# 公共目录由外部传入（new 的 public），缺失时直接报错，不静默跳过
 		stop('Eula::Pipeline::Clean: <public> dir is required when flag=2.')
 			unless (defined $self->{_public}{dir} && $self->{_public}{dir} ne '');
@@ -506,13 +520,6 @@ sub output {
 		copy($deep,  $self->{_public}{deep}) if (-d $self->{_public}{deep});
 	}
 	return 1;
-}
-
-sub _write {
-	my ($self, $file, $cmds) = @_;
-	open my $fh, '>', $file or stop($!);
-	print $fh join("\n", @{$cmds}), "\n";
-	close $fh;
 }
 
 package Eula::Pipeline::Upload;
@@ -529,11 +536,14 @@ sub new {
 	my $node = $opts->{node};
 	stop('Eula::Pipeline::Upload: <node> is required.') unless ($node);
 
+	# 通过公开方法取路径，避免直接访问 Eula::DIR 节点的私有字段
+	my $path = $node->path();
+
 	return bless {
 		_node => $node,
 		_cmds => [
-			"rm -rf $node->{_path}/*",
-			"mkdir -p $node->{_path}",
+			"rm -rf $path/*",
+			"mkdir -p $path",
 		],
 	}, $class;
 }
@@ -624,9 +634,9 @@ C<main> / C<add_step>。它负责：
 
 =item * 构建流程目录树（Eula::DIR）：shell / step / StepN / upload
 
-=item * 生成 step 脚本、run 脚本、ALLSTEP.sh / All_steps.sh
+=item * 生成 step 脚本、run 脚本、ALLSTEP.sh（全部提交命令的汇总）
 
-=item * 输出 clean 脚本、备份旧 shell、写运行记录
+=item * 输出 clean 脚本、备份旧 shell、（可选）写运行记录
 
 =back
 
@@ -684,14 +694,18 @@ C<output_clean> 阶段报错。
 
 =item * C<no_record> - 是否跳过运行记录（默认 0）。
 
+=item * C<record_file> - 可选。统一流程调用日志文件路径。设置后每次
+C<run> 以追加模式写入一条调用记录（时间 / 用户 / outdir / 命令行）；
+B<未设置则不记录>（默认不写任何文件，也不会写入生成的流程目录）。
+
 =item * C<verbose> - 打印配置（Data::Dumper，默认 0）。
 
 =item * C<executor> - 默认执行者命令前缀（默认 C<'sh'>）。Step 级或
 子步骤级未显式指定执行者时的最终默认。例如 C<'sh'>、
 C<'/opt/qsub -q all.q -l mf=20G'>、C<'perl /path/run_all.pl'>。
 
-=item * C<auto_pipe> - autopipe 模式（默认 0；当前仅影响 CLI 解析，
-供需要区分执行模式的流程脚本参考）。
+=item * C<auto_pipe> - 预留的 autopipe 模式开关（默认 0）。当前仅保存该值，
+流程逻辑中尚未使用；供后续需要区分执行模式的流程扩展。
 
 =item * C<save_steps> - 是否把每个 run 脚本另存为
 C<All_steps.{StepN}.sh>（默认 0）。
@@ -766,12 +780,12 @@ C<< { 'spec' => default, ... } >>。C<spec> 为 Getopt::Long 选项说明
 =item 5. C<backup_shell>：把 shell 下已有脚本移到 C<shell_bak/时间戳>
 
 =item 6. C<generate_allstep>：逐个调用步骤（把 pipeline 作为第一个参数），
-生成 step / run / ALLSTEP.sh / All_steps.sh
+生成 step / run / ALLSTEP.sh（全部提交命令的汇总，不另生成 All_steps.sh）
 
 =item 7. C<output_clean>：按 C<clean> 选项输出 clean 脚本
 
-=item 8. C<record>：写 C<< <outdir>/.pipeline_record.txt >>（除非
-C<no_record>）
+=item 8. C<record>：若设置了 C<record_file>，以追加模式写入一条调用
+记录（时间 / 用户 / outdir / 命令行）；未设置则跳过（默认不记录）
 
 =back
 
@@ -807,9 +821,8 @@ C<options> 的 spec 自动生成（如 C<[--sample <value>]>）。当 C<@ARGV>
             {
                 name     => 'make_dirs',     # 子脚本名（默认用序号）
                 executor => '/opt/qsub -q all.q',  # 可选：覆盖该子脚本执行者
-                commands => \&sub_make_dirs,  # 必需：返回命令列表/数组引用
+                commands => \&sub_make_dirs,  # coderef 或直接数组引用（可空）
                 filename => undef,            # 可选：自定义脚本路径
-                norun    => 0,                # 1 则写出脚本但不提交
             },
         ],
     );
@@ -833,10 +846,11 @@ ALLSTEP.sh）；子步骤级 C<executor> 决定每个 C<{q}.{name}.sh> 的
 
 =item * 提交行格式统一为 C<< {executor} {script} > {script}.log 2>&1 >>。
 
-=item * C<commands> 子程序接收 pipeline 对象，可访问
-C<< $p->conf / dirs / path / clean / upload >>；返回命令数组或数组引用。
-
-=item * C<norun>：子脚本仍写出，但其提交命令不进入 run 脚本。
+=item * C<commands> - B<必需>。子步骤的命令：可以是 coderef（接收
+pipeline 对象，可访问 C<< $p->conf / dirs / path / clean / upload >>，
+返回命令数组或数组引用），也可以是直接数组引用。若结果为 B<空数组>，
+该子步骤被跳过：不生成 shell 文件，也不报错；且 B<不消耗编号>
+（q 仅在真正写出脚本时递增，后续子脚本编号不受影响）。
 
 =item * 返回 run 脚本的提交命令，同时追加到 ALLSTEP 行列表
 （C<run> 阶段统一写入 ALLSTEP.sh）。
@@ -929,14 +943,14 @@ C<< $p->conf / dirs / path / clean / upload >>；返回命令数组或数组引�
     │   │   └── 2.touch.sh              # touch data/sample_A/counts.txt ...
     │   ├── step/
     │   │   └── DEMO_std_1_Step1_prepare.sh   # 两个子脚本的提交命令
-    │   ├── ALLSTEP.sh                  # 提交 DEMO_std_1_Step1_prepare.sh
-    │   ├── All_steps.sh                # 无 save_steps 时复制 ALLSTEP.sh
+    │   ├── ALLSTEP.sh                  # 全部 run 脚本提交命令的汇总
     │   └── DEMO_std_1.pipeout.clear.sh # rm -rf ...counts.txt
     ├── data/
     │   ├── sample_A/
     │   └── sample_B/
     ├── upload/                         # Upload 对象管理的目录
-    └── .pipeline_record.txt
+
+（调用日志不在流程目录内——如需记录，用 C<record_file> 指定统一日志文件）
 
 =head3 4. 运行
 
@@ -1004,7 +1018,8 @@ upload 命令的累积对象（与主包同文件）。
 =head1 INTERNAL METHODS
 
 以下方法为内部实现，不建议外部调用：C<_parse_argv>、C<_option_usage>、
-C<_check_version>、C<_check_soft>、C<_submit>、C<_time>、C<_write>（Clean）。
+C<_spec_key>、C<_write_substep>、C<_sub_cmds>、C<_check_version>、
+C<_check_soft>、C<_submit>。
 
 =head1 SEE ALSO
 
