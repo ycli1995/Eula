@@ -166,5 +166,150 @@ subtest 'mkdir recursive' => sub {
     ok(-d "$tmp_dir/root/child1", 'child1 directory created');
     ok(-d "$tmp_dir/root/child1/grandchild", 'grandchild directory created');
 };
+# Test new with path option
+subtest 'new with path option' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+    my $path = "$tmp_dir/abs_root";
+
+    my $dir = Eula::DIR->new({path => $path});
+    ok(defined $dir, 'DIR object created from path');
+    is($dir->{_name}, 'abs_root', 'name derived from path basename');
+    is($dir->{_path}, $path, 'path used directly');
+};
+
+# Test new with no args
+subtest 'new with no opts' => sub {
+    my $dir = Eula::DIR->new();
+    ok(defined $dir, 'new() with no args does not die');
+    ok(defined $dir->{_path}, 'has a path');
+    ok(defined $dir->{_name}, 'has a name');
+};
+
+# Test children and child_names
+subtest 'children and child_names' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add(['a', 'b'], {mkdir => 0});
+
+    is_deeply([$dir->child_names()], ['a', 'b'], 'child_names in insertion order');
+
+    my @children = $dir->children();
+    is(scalar @children, 2, 'children returns two nodes');
+    is($children[0]->{_name}, 'a', 'first child is a');
+    is($children[1]->{_name}, 'b', 'second child is b');
+
+    my $empty = Eula::DIR->new({wkdir => $tmp_dir, name => 'e', mkdir => 0});
+    is_deeply([$empty->child_names()], [], 'empty dir has no child names');
+    is_deeply([$empty->children()], [], 'empty dir has no children');
+};
+
+# Test add without opts (uses package defaults)
+subtest 'add without opts' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    local $Eula::DIR::Mkdir = 0;
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add('x');
+    ok(defined $dir->get('x'), 'add without opts works');
+};
+
+# Test dump
+subtest 'dump' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add('child1', {mkdir => 0});
+    my $child1 = $dir->get('child1');
+    $child1->add('grandchild', {mkdir => 0});
+
+    my $out = $dir->dump();
+
+    my $root_line = sprintf qq{'root' : '%s'}, "$tmp_dir/root";
+    like($out, qr/\Q$root_line\E/, 'dump contains root line');
+
+    my $child_line = sprintf qq{'child1' : '%s'}, "$tmp_dir/root/child1";
+    like($out, qr/\Q$child_line\E/, 'dump contains child1 line');
+
+    my $grand_line = sprintf qq{'grandchild' : '%s'}, "$tmp_dir/root/child1/grandchild";
+    like($out, qr/\Q$grand_line\E/, 'dump contains grandchild line');
+};
+
+# Test rel
+subtest 'rel' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add('child1', {mkdir => 0});
+    my $child = $dir->get('child1');
+    $child->add('grandchild', {mkdir => 0});
+    my $gc = $child->get('grandchild');
+
+    is($child->rel(), 'child1', 'rel defaults to root base');
+    is($gc->rel(), 'child1/grandchild', 'rel for nested node');
+    is($gc->rel($tmp_dir), 'root/child1/grandchild', 'rel with explicit base');
+};
+
+# Test multi-level fd / path chain
+subtest 'multi-level fd and path' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add('child1', {mkdir => 0});
+    my $child = $dir->get('child1');
+    $child->add('grandchild', {mkdir => 0});
+    my $gc = $child->get('grandchild');
+
+    my $found = $dir->fd('child1', 'grandchild');
+    is($found->{_name}, 'grandchild', 'fd multi-level chain');
+
+    my $p = $dir->path('child1', 'grandchild');
+    is($p, $gc->{_path}, 'path multi-level chain');
+
+    my $found2 = $dir->fd('grandchild', {method => 'DFS'});
+    is($found2->{_name}, 'grandchild', 'fd with opts hashref');
+
+    is($dir->fd()->{_name}, 'root', 'fd with no args returns self');
+};
+
+# Test rebase
+subtest 'rebase' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add('child1', {mkdir => 0});
+    my $child = $dir->get('child1');
+    $child->add('grandchild', {mkdir => 0});
+
+    my $new_base = "$tmp_dir/new_root";
+    my $ret = $dir->rebase($new_base);
+
+    is($ret, $dir, 'rebase returns self for chaining');
+    is($dir->{_path}, $new_base, 'root path rebased');
+    is($child->{_path}, "$new_base/child1", 'child path rebased');
+    is($child->get('grandchild')->{_path}, "$new_base/child1/grandchild", 'grandchild path rebased');
+    is($child->rel(), 'child1', 'rel still works after rebase');
+    is($dir->path('child1', 'grandchild'), "$new_base/child1/grandchild", 'path chain after rebase');
+};
+
+# Test tmp
+subtest 'tmp' => sub {
+    my $tmp_dir = tempdir(CLEANUP => 1);
+
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    $dir->add('child1', {mkdir => 0});
+    my $child = $dir->get('child1');
+
+    local $Eula::DIR::Mkdir = 0;
+    is($child->tmp(), "$tmp_dir/root/child1", 'tmp defaults to root rel');
+    is($child->tmp("$tmp_dir/tmp_root"), "$tmp_dir/tmp_root/child1", 'tmp with explicit tmp root');
+
+    my $dir2 = Eula::DIR->new({wkdir => $tmp_dir, name => 'root2', mkdir => 0});
+    $dir2->add('child1', {mkdir => 0});
+    local $Eula::DIR::Mkdir = 1;
+    my $p = $dir2->get('child1')->tmp("$tmp_dir/tmp_root2");
+    ok(-d $p, 'tmp creates directory when Mkdir on');
+};
 
 done_testing();

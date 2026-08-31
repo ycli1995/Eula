@@ -126,7 +126,7 @@ sub read_shell {
 	open my $fh, "<", $file or die $!;
 	while (<$fh>) {
 		chomp;
-		my $add = filter_cmd($_);
+		my $add = filter_cmd($_, $opts);
 		next unless (defined $add);
 		push @cmds, $add;
 	}
