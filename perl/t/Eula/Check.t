@@ -251,4 +251,77 @@ subtest 'error accumulation and check()' => sub {
 	is_deeply($ret, [], 'check() returns empty errors when clean');
 };
 
+subtest 'direct path checks: dir_ok / file_ok / dir_nonempty' => sub {
+	my $check = Eula::Check->new({ data => {}, name => 'path_check' });
+
+	ok($check->dir_ok($data_dir), 'existing dir passes');
+	ok(!$check->dir_ok($real_file), 'file is not a dir');
+	ok(!$check->dir_ok("$tmp_dir/no_such_dir"), 'missing dir fails');
+
+	ok($check->file_ok($real_file), 'existing file passes');
+	ok(!$check->file_ok($data_dir), 'dir is not a file');
+	ok(!$check->file_ok("$tmp_dir/no_such_file"), 'missing file fails');
+
+	ok($check->file_ok($real_file, { nonempty => 1 }), 'non-empty file passes nonempty');
+	my $empty_file = "$data_dir/empty.txt";
+	open my $ef, '>', $empty_file or die $!;
+	close $ef;
+	ok(!$check->file_ok($empty_file, { nonempty => 1 }), 'empty file fails nonempty');
+
+	ok($check->dir_nonempty($data_dir), 'non-empty dir passes');
+	my $empty_dir = "$tmp_dir/empty_dir";
+	mkdir $empty_dir;
+	ok(!$check->dir_nonempty($empty_dir), 'empty dir fails');
+	ok(!$check->dir_nonempty("$tmp_dir/no_such_dir"), 'missing dir fails nonempty');
+
+	my $bad = Eula::Check->new({ data => {}, name => 'path_check' });
+	ok(!$bad->dir_ok(''), 'empty path fails');
+	like($bad->message(), qr/must not be empty/, 'empty path reported');
+};
+
+subtest 'dir_has checks children and accumulates errors' => sub {
+	my $check = Eula::Check->new({ data => {}, name => 'path_check' });
+
+	# 任意类型子项
+	ok($check->dir_has($data_dir, 'sample.txt'), 'child file exists');
+	ok($check->dir_has($data_dir, 'genes'), 'child dir exists');
+
+	# type => file / dir
+	ok($check->dir_has($data_dir, { type => 'file' }, 'sample.txt'), 'typed file passes');
+	ok(!$check->dir_has($data_dir, { type => 'file' }, 'genes'), 'dir fails type=file');
+	ok($check->dir_has($data_dir, { type => 'dir' }, 'genes'), 'typed dir passes');
+	ok(!$check->dir_has($data_dir, { type => 'dir' }, 'sample.txt'), 'file fails type=dir');
+
+	# 缺失子项 / 父目录不存在
+	ok(!$check->dir_has($data_dir, 'no_such_child'), 'missing child fails');
+	like($check->message(), qr/no_such_child/, 'message mentions missing child');
+	ok(!$check->dir_has("$tmp_dir/no_such_dir", 'x'), 'missing parent dir fails');
+
+	# nonempty：空文件 / 空子目录
+	my $empty_file = "$data_dir/empty.txt";
+	ok(!$check->dir_has($data_dir, { type => 'file', nonempty => 1 }, 'empty.txt'),
+		'empty child file fails nonempty');
+	my $empty_sub = "$data_dir/empty_sub";
+	mkdir $empty_sub;
+	ok(!$check->dir_has($data_dir, { type => 'dir', nonempty => 1 }, 'empty_sub'),
+		'empty child dir fails nonempty');
+
+	# 全部满足则无错误
+	my $ok_check = Eula::Check->new({ data => {}, name => 'path_check' });
+	ok($ok_check->dir_has($data_dir, { type => 'file', nonempty => 1 }, 'sample.txt'),
+		'non-empty child file passes');
+	ok($ok_check->dir_has($data_dir, { type => 'dir' }, 'genes'), 'child dir passes');
+	ok($ok_check->is_ok(), 'clean when children all ok');
+
+	# 错误累积机制：errors() / is_ok() / check() 可用
+	my $acc = Eula::Check->new({ data => {}, name => 'acc' });
+	$acc->dir_ok("$tmp_dir/no_such_dir");
+	$acc->dir_has($data_dir, { type => 'file', nonempty => 1 }, 'empty.txt');
+	ok(!$acc->is_ok(), 'is_ok false after direct path failures');
+	is(scalar @{$acc->errors()}, 2, 'two errors collected');
+	like($acc->errors()->[0], qr/^\[acc\]/, 'errors prefixed with name');
+	my $died = eval { $acc->check(); 1; };
+	ok(!$died, 'check() dies on direct path failures');
+};
+
 done_testing;

@@ -5,11 +5,13 @@ use warnings;
 
 use File::Spec;
 use File::Path qw/make_path/;
-use File::Copy qw/copy/;
+use File::Basename qw/basename/;
+use File::Copy qw/copy move/;
+use File::Glob qw/bsd_glob/;
 use Getopt::Long;
 
 use Eula::Utils::ReadWrite qw/read_yaml/;
-use Eula::Utils::DEBUG qw/check_ref stop ftime/;
+use Eula::Utils::DEBUG qw/check_ref stop ftime message/;
 use Eula::DIR;
 use Eula::Script;
 
@@ -44,6 +46,7 @@ sub init {
 	$self->{_save_steps}     = $opts->{save_steps} // 0;
 	$self->{_start_step}     = $opts->{start_step} // 1;
 	$self->{_steps}          = $opts->{steps};
+	$self->{_allow_empty_steps} = $opts->{allow_empty_steps} // 0;
 
 	$self->{_options_spec} = $opts->{options} // {};
 	check_ref($self->{_options_spec}, 'HASH');
@@ -62,7 +65,7 @@ sub init {
 	}
 
 	$self->{_conf_file} = File::Spec->rel2abs($self->{_conf_file});
-	$self->{_outdir}    = File::Spec->rel2abs($self->{_outdir} // '.');
+	$self->{_outdir}    = File::Spec->rel2abs($self->{_outdir} // './pipe_out');
 
 	$self->{_step_counter}  = 0;
 	$self->{_allstep_lines} = [];
@@ -176,7 +179,8 @@ sub run {
 	my ($self, @steps) = @_;
 
 	@steps = @{$self->{_steps}} if (!@steps && $self->{_steps});
-	stop('Eula::Pipeline: no steps to run.') unless @steps;
+	stop('Eula::Pipeline: no steps to run.')
+		unless ($self->{_allow_empty_steps} || @steps);
 
 	$self->{_step_counter}  = 0;
 	$self->{_allstep_lines} = [];
@@ -191,6 +195,7 @@ sub run {
 	$self->output_clean();
 	$self->record() unless $self->{_no_record};
 
+    message("Running", "Pipeline initialized.");
 	return $self;
 }
 
@@ -201,24 +206,24 @@ sub run {
 sub load_config {
 	my ($self) = @_;
 
+    message("Running", "Reading config file: $self->{_conf_file}");
 	my $conf = read_yaml($self->{_conf_file});
 
 	$self->_check_version($conf) if ($self->{_version_policy});
 
 	# 配置校验回调：负责在失败时 die（典型用法是 Eula::Check->check()），
 	# 成功时正常返回即可，返回值不被当作错误指示。
+    $conf->{project_id} //= $DefaultProjectID;
 	if ($self->{_check}) {
+        message("Running", "Checking config.");
 		$self->{_check}->($conf);
 	}
-
-	$conf->{project_id} //= $DefaultProjectID;
-
-	$self->_check_soft() if ($self->{_soft});
-
 	if ($self->{_verbose}) {
 		use Data::Dumper;
 		print Dumper($conf);
 	}
+
+	$self->_check_soft() if ($self->{_soft});
 
 	$self->{_conf} = $conf;
 	return $conf;
@@ -250,6 +255,8 @@ sub _check_version {
 sub _check_soft {
 	my ($self) = @_;
 
+    message("Running", "Checking software.");
+
 	my @missing = grep { !(-s $self->{_soft}{$_}) } sort keys %{$self->{_soft}};
 	stop('Eula::Pipeline: software not found: ' . join(', ', @missing)) if @missing;
 	return 1;
@@ -262,9 +269,11 @@ sub _check_soft {
 sub init_dirs {
 	my ($self) = @_;
 
+    message("Running", "Initializing directories: $self->{_outdir}");
+
 	my $dirs = Eula::DIR->new({ path => $self->{_outdir} });
-	$dirs->add('shell', { mkdir => 1 });
-	$dirs->fd('shell')->add('step', { mkdir => 1 });
+	$dirs->add('shell', { mkdir => 1, ordered => 0 });
+	$dirs->fd('shell')->add('step', { mkdir => 1, ordered => 0 });
 
 	$self->{_dirs} = $dirs;
 	return $dirs;
@@ -273,8 +282,10 @@ sub init_dirs {
 sub init_upload {
 	my ($self) = @_;
 
+    message("Running", "Initializing upload directory.");
+
 	my $dirs = $self->{_dirs};
-	$dirs->add('upload', { mkdir => 1 });
+	$dirs->add('upload', { mkdir => 1, ordered => 0 });
 
 	$self->{_upload_obj} = Eula::Pipeline::Upload->new({ node => $dirs->fd('upload') });
 	return $self->{_upload_obj};
@@ -282,6 +293,8 @@ sub init_upload {
 
 sub init_clean {
 	my ($self) = @_;
+
+    message("Running", "Initializing clean directory.");
 
 	$self->{_clean_obj} = Eula::Pipeline::Clean->new({
 		name   => $self->{_conf}{project_id},
@@ -296,17 +309,19 @@ sub init_clean {
 sub backup_shell {
 	my ($self) = @_;
 
+    message("Running", "Backing up shell scripts.");
+
 	my $shell_dir = $self->{_dirs}->fd('shell')->path();
 	return 0 unless (-d $shell_dir);
 
-	my @shells = glob "$shell_dir/{*.sh,*/*.sh,*.out,*/*.out,*/*conf,*.log,*/*.log}";
+	my @shells = bsd_glob "$shell_dir/{*.sh,*/*.sh,*.out,*/*.out,*/*conf,*.log,*/*.log}";
 	return 0 unless @shells;
 
 	my ($s, $m, $h, $d, $mon, $y) = localtime(time);
 	my $bak_time = sprintf '%d-%.2d-%.2d-%.2d-%.2d', $y + 1900, $mon + 1, $d, $h, $m;
 	my $bak = "${shell_dir}_bak/$bak_time";
 	make_path($bak);
-	system "mv $_ $bak/" for @shells;
+	move($_, "$bak/" . basename($_)) for @shells;
 	return 1;
 }
 
@@ -322,6 +337,8 @@ sub add_step {
 	stop('Eula::Pipeline::add_step: <name> is required.')
 		unless (defined $run_name && $run_name ne '');
 
+    message("Running", ">>>> Adding step: ", $opts{name});
+
 	my $executor = $opts{executor} // $self->{_executor};
 	my $sub_steps = $opts{steps} // [];
 	$sub_steps = [ $sub_steps ] if (ref($sub_steps) eq 'HASH');
@@ -331,7 +348,7 @@ sub add_step {
 	my $step = sprintf 'Step%d', $self->{_start_step} + $n - 1;
 
 	my $shell_node = $self->{_dirs}->fd('shell');
-	$shell_node->add($step, { mkdir => 1 });
+	$shell_node->add($step, { mkdir => 1, ordered => 0 });
 	my $step_node = $shell_node->fd($step);
 
 	# 逐个写子步骤脚本并收集提交行；空命令的子步骤不产生提交行。
@@ -346,8 +363,8 @@ sub add_step {
 		$q = $next_q;
 		push @run_cmds, $submit if (defined $submit);
 	}
-	stop("Eula::Pipeline::add_step: no runnable commands for step <$run_name>.")
-		unless @run_cmds;
+	# stop("Eula::Pipeline::add_step: no runnable commands for step <$run_name>.")
+	# 	unless @run_cmds;
 
 	my $run_shell = $shell_node->fd('step')->path()
 		. "/$self->{_conf}{project_id}_${step}_${run_name}.sh";
@@ -410,6 +427,8 @@ sub _submit {
 sub generate_allstep {
 	my ($self, @steps) = @_;
 
+    message("Running", "Generating ALLSTEP.sh.");
+
 	my $shell_node = $self->{_dirs}->fd('shell');
 
 	for my $step_sub (@steps) {
@@ -432,6 +451,7 @@ sub generate_allstep {
 sub output_clean {
 	my ($self) = @_;
 
+    message("Running", "Generating clean scripts.");
 	my $flag = $self->{_clean};
 	return unless $flag;
 
@@ -446,6 +466,8 @@ sub record {
 	# 统一调用日志：仅当流程开发者显式传入 record_file 时记录（追加模式），
 	# 不写入生成的流程目录（outdir）。
 	return 0 unless (defined $self->{_record_file} && $self->{_record_file} ne '');
+
+    message("Running", "Recording run info to $self->{_record_file}.");
 
 	open my $fh, '>>', $self->{_record_file} or return 0;
 	print $fh "+-+-+-+\n";
@@ -714,6 +736,11 @@ C<All_steps.{StepN}.sh>（默认 0）。
 之后自然为 Step10、Step11...）。
 
 =item * C<steps> - 可选。步骤 coderef 数组，等价于后续传给 C<run>。
+
+=item * C<allow_empty_steps> - 是否允许空流程（默认 0）。为 1 时，即使没有任何
+step，C<run> 也不报错，照常生成流程目录骨架（shell / shell/step / upload）与
+空的 ALLSTEP.sh（仅 shebang + set -e）。默认 0：无 step 时直接报错，用于及早
+暴露"步骤未注册"等编程错误。
 
 =item * C<argv> - 可选。命令行参数数组引用（默认全局 C<@ARGV>）。
 构造时即解析 C<options> 声明的自定义选项；剩余位置参数依次作为

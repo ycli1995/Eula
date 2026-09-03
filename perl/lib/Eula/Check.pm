@@ -5,6 +5,7 @@ use warnings;
 
 use Scalar::Util qw/looks_like_number/;
 use Term::ANSIColor qw(:constants);
+use File::Spec;
 
 use Eula::Utils::DEBUG qw/check_ref stop/;
 
@@ -30,6 +31,11 @@ sub init {
 	$self->{_color}    = $opts->{color} // 1;
 	$self->{_errors}   = [];
 	return $self;
+}
+
+sub data {
+	my ($self) = @_;
+	return $self->{_data};
 }
 
 ##########################
@@ -69,6 +75,17 @@ sub _soft_value {
 	return (1, $value);
 }
 
+# 软校验统一入口：参数缺失或为 NULL 时跳过（返回 1），否则把 (值, 路径串)
+# 交给回调；回调负责在失败时 _error 并返回 0。
+sub _check_value {
+	my ($self, $path, $code) = @_;
+
+	my ($found, $value) = $self->_soft_value($path);
+	return 1 unless $found;
+	my $path_str = $self->_path_str($path);
+	return $code->($value, $path_str);
+}
+
 # For path checks (file/dir/path_exists): an arrayref value means
 # "check each element", otherwise check the single scalar.
 sub _path_values {
@@ -78,6 +95,23 @@ sub _path_values {
 	return () unless ($found && defined $value);
 	return @{$value} if (ref($value) eq 'ARRAY');
 	return ($value);
+}
+
+# 配置路径校验统一入口：从配置取路径值（数组值逐项），经 base_dir 解析后
+# 交给 <test> 谓词；失败时用 <fail_msg> 组装错误。
+sub _check_paths {
+	my ($self, $path, $test, $fail_msg) = @_;
+
+	my $path_str = $self->_path_str($path);
+
+	my $ok = 1;
+	foreach my $value ($self->_path_values($path)) {
+		my $abs = $self->_abs($value);
+		next if $test->($abs);
+		$self->_error("<$path_str> $fail_msg: $abs");
+		$ok = 0;
+	}
+	return $ok;
 }
 
 sub _path_str {
@@ -165,15 +199,18 @@ sub require {
 		return 0;
 	}
 	return 1 if ($opts->{can_be_null});
+
 	if (!defined $value) {
 		$self->_error("<$path_str> is NULL.");
 		return 0;
 	}
-	if (!ref($value) && $value eq '') {
+	
+    if (!ref($value) && $value eq '') {
 		$self->_error("<$path_str> is empty.");
 		return 0;
 	}
-	return 1;
+	
+    return 1;
 }
 
 # Batch presence check over multiple top-level keys.
@@ -192,16 +229,15 @@ sub require_all {
 
 sub nonempty {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (ref($value) eq 'ARRAY' && @{$value});
+		return 1 if (ref($value) eq 'HASH'  && keys %{$value});
+		return 1 if (!ref($value) && $value ne '');
 
-	if (ref($value) eq 'ARRAY' && @{$value}) { return 1; }
-	if (ref($value) eq 'HASH'  && keys %{$value}) { return 1; }
-	if (!ref($value) && $value ne '') { return 1; }
-
-	$self->_error("<$path_str> must be non-empty.");
-	return 0;
+		$self->_error("<$path_str> must be non-empty.");
+		return 0;
+	});
 }
 
 ##########################
@@ -210,73 +246,65 @@ sub nonempty {
 
 sub is_scalar {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	if (ref $value) {
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 unless (ref $value);
 		$self->_error("<$path_str> must be a scalar, got " . ref($value) . ".");
 		return 0;
-	}
-	return 1;
+	});
 }
 
 sub is_number {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	return 1 if (looks_like_number($value));
-	$self->_error("<$path_str> = '$value' is not a number.");
-	return 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (looks_like_number($value));
+		$self->_error("<$path_str> = '$value' is not a number.");
+		return 0;
+	});
 }
 
 sub is_int {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	return 1 if (looks_like_number($value) && $value == int($value));
-	$self->_error("<$path_str> = '$value' is not an integer.");
-	return 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (looks_like_number($value) && $value == int($value));
+		$self->_error("<$path_str> = '$value' is not an integer.");
+		return 0;
+	});
 }
 
 sub is_bool {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	return 1 if (looks_like_number($value) && ($value == 0 || $value == 1));
-	return 1 if ($value =~ /^(?:true|false|yes|no)$/i);
-	$self->_error("<$path_str> = '$value' is not a boolean.");
-	return 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (looks_like_number($value) && ($value == 0 || $value == 1));
+		return 1 if ($value =~ /^(?:true|false|yes|no)$/i);
+		$self->_error("<$path_str> = '$value' is not a boolean.");
+		return 0;
+	});
 }
 
 sub is_array {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	return 1 if (ref($value) eq 'ARRAY');
-	$self->_error("<$path_str> must be an array, got "
-		. (ref($value) || 'a scalar') . ".");
-	return 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (ref($value) eq 'ARRAY');
+		$self->_error("<$path_str> must be an array, got "
+			. (ref($value) || 'a scalar') . ".");
+		return 0;
+	});
 }
 
 sub is_hash {
 	my ($self, $path) = @_;
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	return 1 if (ref($value) eq 'HASH');
-	$self->_error("<$path_str> must be a hash, got "
-		. (ref($value) || 'a scalar') . ".");
-	return 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (ref($value) eq 'HASH');
+		$self->_error("<$path_str> must be a hash, got "
+			. (ref($value) || 'a scalar') . ".");
+		return 0;
+	});
 }
 
 ##########################
@@ -287,14 +315,13 @@ sub enum {
 	my ($self, $path, $allowed) = @_;
 	check_ref($allowed, 'ARRAY');
 
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	return 1 if (grep { $_ eq $value } @{$allowed});
-	$self->_error("<$path_str> = '$value' is not allowed; "
-		. "must be one of: " . join(', ', @{$allowed}) . ".");
-	return 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		return 1 if (grep { $_ eq $value } @{$allowed});
+		$self->_error("<$path_str> = '$value' is not allowed; "
+			. "must be one of: " . join(', ', @{$allowed}) . ".");
+		return 0;
+	});
 }
 
 # Numeric range check. <limits> supports gt / ge / lt / le (any subset).
@@ -302,29 +329,28 @@ sub range {
 	my ($self, $path, $limits) = @_;
 	check_ref($limits, 'HASH');
 
-	my ($found, $value) = $self->_soft_value($path);
-	return 1 unless $found;
-	my $path_str = $self->_path_str($path);
-
-	if (!looks_like_number($value)) {
-		$self->_error("<$path_str> = '$value' is not a number.");
-		return 0;
-	}
-
-	my $ok = 1;
-	foreach my $op (qw/gt ge lt le/) {
-		next unless (defined $limits->{$op});
-		my $sym  = { gt => '>', ge => '>=', lt => '<', le => '<=' }->{$op};
-		my $pass = $op eq 'gt' ? $value >  $limits->{$op}
-		         : $op eq 'ge' ? $value >= $limits->{$op}
-		         : $op eq 'lt' ? $value <  $limits->{$op}
-		         :               $value <= $limits->{$op};
-		unless ($pass) {
-			$self->_error("<$path_str> = '$value' must satisfy $sym $limits->{$op}.");
-			$ok = 0;
+	return $self->_check_value($path, sub {
+		my ($value, $path_str) = @_;
+		if (!looks_like_number($value)) {
+			$self->_error("<$path_str> = '$value' is not a number.");
+			return 0;
 		}
-	}
-	return $ok;
+
+		my $ok = 1;
+		foreach my $op (qw/gt ge lt le/) {
+			next unless (defined $limits->{$op});
+			my $sym  = { gt => '>', ge => '>=', lt => '<', le => '<=' }->{$op};
+			my $pass = $op eq 'gt' ? $value >  $limits->{$op}
+			         : $op eq 'ge' ? $value >= $limits->{$op}
+			         : $op eq 'lt' ? $value <  $limits->{$op}
+			         :               $value <= $limits->{$op};
+			unless ($pass) {
+				$self->_error("<$path_str> = '$value' must satisfy $sym $limits->{$op}.");
+				$ok = 0;
+			}
+		}
+		return $ok;
+	});
 }
 
 ##########################
@@ -335,47 +361,134 @@ sub file {
 	my ($self, $path, $opts) = @_;
 	$opts //= {};
 
-	my $path_str = $self->_path_str($path);
-
-	my $ok = 1;
-	foreach my $value ($self->_path_values($path)) {
-		my $abs = $self->_abs($value);
-		next if (-f $abs && (!$opts->{size} || -s $abs));
-		$self->_error("<$path_str> is not an existing file"
-			. ($opts->{size} ? ' (non-empty)' : '') . ": $abs");
-		$ok = 0;
-	}
-	return $ok;
+	my $fail_msg = 'is not an existing file'
+		. ($opts->{size} ? ' (non-empty)' : '');
+	return $self->_check_paths($path, sub {
+		my ($abs) = @_;
+		return (-f $abs && (!$opts->{size} || -s $abs));
+	}, $fail_msg);
 }
 
 sub dir {
 	my ($self, $path) = @_;
-
-	my $path_str = $self->_path_str($path);
-
-	my $ok = 1;
-	foreach my $value ($self->_path_values($path)) {
-		my $abs = $self->_abs($value);
-		next if (-d $abs);
-		$self->_error("<$path_str> is not an existing directory: $abs");
-		$ok = 0;
-	}
-	return $ok;
+	return $self->_check_paths($path, sub { -d $_[0] }, 'is not an existing directory');
 }
 
 sub path_exists {
 	my ($self, $path) = @_;
+	return $self->_check_paths($path, sub { -e $_[0] }, 'does not exist');
+}
 
-	my $path_str = $self->_path_str($path);
+##########################
+###### Direct paths ######
+##########################
+
+# 直接路径校验：参数即文件/目录路径（不从配置取值）。
+# 相对路径按调用方传入原样使用，不做 base_dir 解析。
+
+# 目录必须存在
+sub dir_ok {
+	my ($self, $path) = @_;
+	return $self->_check_direct($path, sub { -d $_[0] }, 'is not an existing directory.');
+}
+
+# 文件必须存在；{nonempty => 1} 额外要求非空（-s）
+sub file_ok {
+	my ($self, $path, $opts) = @_;
+	$opts //= {};
+
+	my $msg = 'is not an existing file'
+		. ($opts->{nonempty} ? ' (non-empty)' : '') . '.';
+	return $self->_check_direct($path, sub {
+		my ($p) = @_;
+		return (-f $p && (!$opts->{nonempty} || -s $p));
+	}, $msg);
+}
+
+# 目录必须存在且非空（有除 . / .. 外的条目）
+sub dir_nonempty {
+	my ($self, $path) = @_;
+	return $self->_check_direct($path, sub {
+		my ($p) = @_;
+		return (-d $p && $self->_dir_has_entries($p));
+	}, 'is not a non-empty directory.');
+}
+
+# 目录内指定子项存在：
+#   dir_has($dir, @names)                          # 任意类型，存在即可
+#   dir_has($dir, { type => 'file'|'dir', nonempty => 1 }, @names)
+# 选项哈希引用须紧跟 $dir（作为第一个位置参数）。
+sub dir_has {
+	my ($self, $dir, @rest) = @_;
+	return $self->_bad_path($dir) unless (defined $dir && $dir ne '');
+
+	my $opts = (ref($rest[0]) eq 'HASH') ? shift @rest : {};
+	my @names = @rest;
+
+	my $type    = $opts->{type} // '';
+	my $nonempty = $opts->{nonempty} // 0;
+	my $type_label = $type eq 'file' ? 'file'
+	               : $type eq 'dir'  ? 'directory'
+	               : 'item';
+
+	if (!-d $dir) {
+		$self->_error("<$dir> is not an existing directory.");
+		return 0;
+	}
 
 	my $ok = 1;
-	foreach my $value ($self->_path_values($path)) {
-		my $abs = $self->_abs($value);
-		next if (-e $abs);
-		$self->_error("<$path_str> does not exist: $abs");
-		$ok = 0;
+	for my $name (@names) {
+		my $abs = File::Spec->catfile($dir, $name);
+		my $found = $type eq 'file' ? -f $abs
+		          : $type eq 'dir'  ? -d $abs
+		          :                   -e $abs;
+		unless ($found) {
+			$self->_error("missing $type_label <$abs>.");
+			$ok = 0;
+			next;
+		}
+		if ($nonempty) {
+			my $empty = -f $abs ? !-s $abs
+			           : -d $abs ? !$self->_dir_has_entries($abs)
+			           : 1;
+			if ($empty) {
+				$self->_error("$type_label <$abs> is empty.");
+				$ok = 0;
+			}
+		}
 	}
 	return $ok;
+}
+
+# 辅助：目录是否包含条目（忽略 . / ..）
+sub _dir_has_entries {
+	my ($self, $dir) = @_;
+	opendir my $dh, $dir or return 0;
+	my $has = 0;
+	while (my $e = readdir $dh) {
+		next if ($e eq '.' || $e eq '..');
+		$has = 1;
+		last;
+	}
+	closedir $dh;
+	return $has;
+}
+
+# 直接路径校验统一入口：空路径报错；否则交给 <test> 谓词，失败用 <msg> 报错。
+sub _check_direct {
+	my ($self, $path, $test, $msg) = @_;
+	return $self->_bad_path($path) unless (defined $path && $path ne '');
+	return 1 if $test->($path);
+	$self->_error("<$path> $msg");
+	return 0;
+}
+
+# 辅助：空路径输入报错并返回 0
+sub _bad_path {
+	my ($self, $path) = @_;
+	my $shown = defined $path ? "<$path>" : '<undef>';
+	$self->_error("$shown must not be empty.");
+	return 0;
 }
 
 1;
@@ -640,11 +753,60 @@ C<< { can_be_null => 1 } >>）。返回失败的键数量。
 
 =cut
 
+=head1 DIRECT PATH CHECKS
+
+以下方法校验"直接路径"——参数就是文件/目录路径本身，B<不从配置取值>。
+适用于校验用户任意传入的目录/文件（如参考目录、样本目录、流程产物），
+与配置键无关。相对路径按调用方传入原样使用，B<不做 base_dir 解析>。
+校验结果同样进入错误收集（C<errors> / C<is_ok> / C<check>）。
+
+=head2 dir_ok
+
+    my $ok = $check->dir_ok( $path );
+
+C<$path> 必须是已存在的目录（C<-d>）。
+
+=head2 file_ok
+
+    my $ok = $check->file_ok( $path );
+    my $ok = $check->file_ok( $path, { nonempty => 1 } );
+
+C<$path> 必须是已存在的普通文件（C<-f>）。C<nonempty> 开启时额外要求
+文件非空（C<-s>）。
+
+=head2 dir_nonempty
+
+    my $ok = $check->dir_nonempty( $path );
+
+C<$path> 必须是已存在且非空的目录（内部有除 C<.>/C<..> 外的条目）。
+
+=head2 dir_has
+
+    my $ok = $check->dir_has( $dir, @names );
+    my $ok = $check->dir_has( $dir, { type => 'file', nonempty => 1 }, @names );
+
+校验目录 C<$dir> 中包含指定子项。C<@names> 为子项名列表（逐个校验）。
+选项哈希引用须紧跟 C<$dir>（作为第一个位置参数）：
+
+=over 4
+
+=item * C<type> - 子项类型：C<'file'>（C<-f>）或 C<'dir'>（C<-d>）；
+不指定则任意类型（C<-e>）。
+
+=item * C<nonempty> - 子项非空：文件要求 C<-s>，目录要求内部有条目。
+
+=back
+
+父目录本身不存在时也会记录错误。
+
+=cut
+
 =head1 INTERNAL METHODS
 
 以下下划线开头的方法为内部实现，不建议外部调用：
-C<_norm_path>、C<_find>、C<_soft_value>、C<_path_values>、C<_path_str>、
-C<_abs>、C<_error>。
+C<_norm_path>、C<_find>、C<_soft_value>、C<_check_value>、C<_path_values>、
+C<_check_paths>、C<_path_str>、C<_abs>、C<_error>、C<_dir_has_entries>、
+C<_check_direct>、C<_bad_path>。
 
 =head1 SEE ALSO
 

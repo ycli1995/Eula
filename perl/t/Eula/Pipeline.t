@@ -473,4 +473,38 @@ subtest 'invalid option dies' => sub {
 	ok(!$died2, 'extra positional arguments die');
 };
 
+subtest 'allow_empty_steps generates skeleton dir' => sub {
+	my $tmp_dir = tempdir(CLEANUP => 1);
+	write_yaml("$tmp_dir/conf.yaml", "version : '1.0'\nproject_id : TEST_1\n");
+
+	# 默认：无 step 时报错
+	my $p = Eula::Pipeline->new({
+		argv      => [ "$tmp_dir/conf.yaml", "$tmp_dir/out1" ],
+		no_record => 1,
+		clean     => 0,
+	});
+	my $died = eval { $p->run(); 1; };
+	ok(!$died, 'no steps dies by default');
+	like("$@", qr/no steps to run/, 'reports missing steps');
+
+	# allow_empty_steps => 1：仍生成流程目录骨架 + 空 ALLSTEP.sh
+	my $p2 = Eula::Pipeline->new({
+		argv              => [ "$tmp_dir/conf.yaml", "$tmp_dir/out2" ],
+		no_record         => 1,
+		clean             => 0,
+		allow_empty_steps => 1,
+	});
+	my $ok = eval { $p2->run(); 1; };
+	ok($ok, 'empty run allowed with allow_empty_steps');
+
+	ok(-d "$tmp_dir/out2/shell", 'shell dir created');
+	ok(-d "$tmp_dir/out2/shell/step", 'step dir created');
+	ok(-d "$tmp_dir/out2/upload", 'upload dir created');
+	ok(-e "$tmp_dir/out2/shell/ALLSTEP.sh", 'empty ALLSTEP written');
+
+	my $all = read_file("$tmp_dir/out2/shell/ALLSTEP.sh");
+	like($all, qr{^#!/bin/bash\n}, 'ALLSTEP has shebang');
+	unlike($all, qr/\S+\.sh > \S+\.log 2>&1/, 'ALLSTEP has no submit lines');
+};
+
 done_testing;

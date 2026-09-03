@@ -10,8 +10,8 @@ use File::Spec;
 
 use Eula::Utils::DEBUG qw/stop/;
 
-our $Ordered = 0;
-our $Verbose  = 1;
+our $Ordered = 1;
+our $Verbose = 1;
 our $Mkdir = 1;
 our $TraversalMethod = 'BFS';
 

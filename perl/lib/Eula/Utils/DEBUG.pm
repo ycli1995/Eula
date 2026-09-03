@@ -76,7 +76,10 @@ sub excu_shell {
     print $cmd . "\n" if ($print);
     return unless $run;
 
-    my $out = system($cmd);
+    # 默认执行器：\&CORE::system 在 Perl 5.22+ 不能直接调用，
+    # 用包装子程序（语句形式调用 system，返回 $?，与 system 返回值语义一致）。
+    my $exec = $opts->{system} // sub { system(@_); return $?; };
+    my $out = $exec->($cmd);
     return unless $out;
 
     stop("Error when runing shell command: $cmd");
@@ -136,9 +139,9 @@ sub message {
         $color = YELLOW;
     }
     print(
-        "[", ftime(), "]",
-        "[", $color, $word, RESET, "]",
-        @_
+        "[", ftime(1), "]",
+        "[", $color, $word, RESET, "] ",
+        @_, "\n"
     );
 }
 
