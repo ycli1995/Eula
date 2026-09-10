@@ -7,6 +7,28 @@ use Eula::DIR;
 use File::Temp qw(tempdir);
 use Cwd qw(getcwd);
 
+# Helpers ############################
+sub new_root {
+    my (%opts) = @_;
+
+    my $tmp_dir = tempdir(CLEANUP => 1);
+    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => ($opts{name} // 'root')});
+    $dir->mkdir() if ($opts{mkdir});
+
+    return ($dir, $tmp_dir);
+}
+
+sub tree_root {
+    my (%opts) = @_;
+
+    my ($dir, $tmp_dir) = new_root(%opts);
+    $dir->add('child1', {mkdir => 0});
+    my $child = $dir->get('child1');
+    $child->add('grandchild', {mkdir => 0});
+
+    return ($dir, $tmp_dir, $child);
+}
+
 # Test new and init
 subtest 'new and init' => sub {
     my $tmp_dir = tempdir(CLEANUP => 1);
@@ -22,10 +44,7 @@ subtest 'new and init' => sub {
 # Test add
 subtest 'add' => sub {
     local $Eula::DIR::Ordered = 0;
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
+    my ($dir, $tmp_dir) = new_root(mkdir => 1);
 
     my $children_names = ["child1", "child2"];
 
@@ -46,11 +65,8 @@ subtest 'add' => sub {
 
 # Test add with ordered
 subtest 'add with ordered' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
-    
+    my ($dir, $tmp_dir) = new_root(mkdir => 1);
+
     $dir->add(['a', 'b', 'c'], {mkdir => 1, ordered => 1});
     
     my $child_a = $dir->get('a');
@@ -66,10 +82,7 @@ subtest 'add with ordered' => sub {
 
 # Test get
 subtest 'get' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
+    my ($dir, $tmp_dir) = new_root(mkdir => 1);
     $dir->add(['x', 'y'], {mkdir => 0});
     
     my $child = $dir->get('x');
@@ -82,10 +95,7 @@ subtest 'get' => sub {
 
 # Test path
 subtest 'path' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
+    my ($dir, $tmp_dir) = new_root(mkdir => 1);
     $dir->add('subdir', {mkdir => 0});
     
     my $root_path = $dir->path();
@@ -97,10 +107,7 @@ subtest 'path' => sub {
 
 # Test parent
 subtest 'parent' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
+    my ($dir, $tmp_dir) = new_root(mkdir => 1);
     $dir->add('child', {mkdir => 0});
     
     my $child = $dir->get('child');
@@ -110,58 +117,39 @@ subtest 'parent' => sub {
     is($parent->{_path}, "$tmp_dir/root", 'parent has correct path');
 };
 
-# Test fd with BFS
-subtest 'fd with BFS' => sub {
-    local $Eula::DIR::TraversalMethod = 'BFS';
-    
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
-    $dir->add('level1', {mkdir => 0});
-    
-    my $level1 = $dir->get('level1');
-    $level1->add('level2', {mkdir => 0});
-    
-    my $self = $dir->fd('.');
-    is($self->{_name}, 'root', 'fd . returns self');
-    
-    my $found_level1 = $dir->fd('level1');
-    is($found_level1->{_name}, 'level1', 'fd finds level1');
-    
-    my $found_level2 = $dir->fd('level2');
-    is($found_level2->{_name}, 'level2', 'fd finds level2 in BFS');
-};
+# Test fd traversal (BFS and DFS)
+subtest 'fd traversal' => sub {
+    my @cases = (
+        ['BFS', [
+            ['.', 'root', 'fd . returns self'],
+            ['level1', 'level1', 'fd finds level1'],
+            ['level2', 'level2', 'fd finds level2 in BFS'],
+        ]],
+        ['DFS', [
+            ['level2', 'level2', 'fd finds level2 in DFS'],
+        ]],
+    );
 
-# Test fd with DFS
-subtest 'fd with DFS' => sub {
-    local $Eula::DIR::TraversalMethod = 'DFS';
-    
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
-    $dir->add('level1', {mkdir => 0});
-    
-    my $level1 = $dir->get('level1');
-    $level1->add('level2', {mkdir => 0});
-    
-    my $found_level2 = $dir->fd('level2');
-    is($found_level2->{_name}, 'level2', 'fd finds level2 in DFS');
+    foreach my $case (@cases) {
+        my ($method, $checks) = @{$case};
+        local $Eula::DIR::TraversalMethod = $method;
+
+        my ($dir, $tmp_dir) = new_root(mkdir => 1);
+        $dir->add('level1', {mkdir => 0});
+        $dir->get('level1')->add('level2', {mkdir => 0});
+
+        foreach my $check (@{$checks}) {
+            my ($arg, $expected, $desc) = @{$check};
+            is($dir->fd($arg)->{_name}, $expected, $desc);
+        }
+    }
 };
 
 # Test mkdir recursive
 subtest 'mkdir recursive' => sub {
     local $Eula::DIR::Ordered = 0;
-    my $tmp_dir = tempdir(CLEANUP => 1);
-    
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->mkdir();
-    $dir->add('child1', {mkdir => 0});
-    
-    my $child1 = $dir->get('child1');
-    $child1->add('grandchild', {mkdir => 0});
-    
+    my ($dir, $tmp_dir) = tree_root(mkdir => 1);
+
     $dir->mkdir({recursive => 1});
     
     ok(-d "$tmp_dir/root", 'root directory created');
@@ -189,9 +177,7 @@ subtest 'new with no opts' => sub {
 
 # Test children and child_names
 subtest 'children and child_names' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    my ($dir, $tmp_dir) = new_root();
     $dir->add(['a', 'b'], {mkdir => 0});
 
     is_deeply([$dir->child_names()], ['a', 'b'], 'child_names in insertion order');
@@ -208,11 +194,9 @@ subtest 'children and child_names' => sub {
 
 # Test add without opts (uses package defaults)
 subtest 'add without opts' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
+    my ($dir, $tmp_dir) = new_root();
     local $Eula::DIR::Mkdir = 0;
 
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
     $dir->add('x');
     ok(defined $dir->get('x'), 'add without opts works');
 };
@@ -220,12 +204,7 @@ subtest 'add without opts' => sub {
 # Test dump
 subtest 'dump' => sub {
     local $Eula::DIR::Ordered = 0;
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->add('child1', {mkdir => 0});
-    my $child1 = $dir->get('child1');
-    $child1->add('grandchild', {mkdir => 0});
+    my ($dir, $tmp_dir) = tree_root();
 
     my $out = $dir->dump();
 
@@ -242,12 +221,7 @@ subtest 'dump' => sub {
 # Test rel
 subtest 'rel' => sub {
     local $Eula::DIR::Ordered = 0;
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->add('child1', {mkdir => 0});
-    my $child = $dir->get('child1');
-    $child->add('grandchild', {mkdir => 0});
+    my ($dir, $tmp_dir, $child) = tree_root();
     my $gc = $child->get('grandchild');
 
     is($child->rel(), 'child1', 'rel defaults to root base');
@@ -257,12 +231,7 @@ subtest 'rel' => sub {
 
 # Test multi-level fd / path chain
 subtest 'multi-level fd and path' => sub {
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->add('child1', {mkdir => 0});
-    my $child = $dir->get('child1');
-    $child->add('grandchild', {mkdir => 0});
+    my ($dir, $tmp_dir, $child) = tree_root();
     my $gc = $child->get('grandchild');
 
     my $found = $dir->fd('child1', 'grandchild');
@@ -280,12 +249,7 @@ subtest 'multi-level fd and path' => sub {
 # Test rebase
 subtest 'rebase' => sub {
     local $Eula::DIR::Ordered = 0;
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
-    $dir->add('child1', {mkdir => 0});
-    my $child = $dir->get('child1');
-    $child->add('grandchild', {mkdir => 0});
+    my ($dir, $tmp_dir, $child) = tree_root();
 
     my $new_base = "$tmp_dir/new_root";
     my $ret = $dir->rebase($new_base);
@@ -301,9 +265,7 @@ subtest 'rebase' => sub {
 # Test tmp
 subtest 'tmp' => sub {
     local $Eula::DIR::Ordered = 0;
-    my $tmp_dir = tempdir(CLEANUP => 1);
-
-    my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
+    my ($dir, $tmp_dir) = new_root();
     $dir->add('child1', {mkdir => 0});
     my $child = $dir->get('child1');
 

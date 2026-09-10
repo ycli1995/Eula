@@ -107,7 +107,7 @@ subtest 'print_errors' => sub {
 	$check->enum(['Analysis', 'integration', 'method'], [qw/CCA seurat/]);
 
 	my $buf = '';
-	open my $fh, '>', \$buf;
+	open my $fh, '>', \$buf or die $!;
 	my $n = $check->print_errors($fh);
 	close $fh;
 
@@ -117,8 +117,9 @@ subtest 'print_errors' => sub {
 
 	my $clean = new_check();
 	my $buf2 = '';
-	open my $fh2, '>', \$buf2;
+	open my $fh2, '>', \$buf2 or die $!;
 	is($clean->print_errors($fh2), 0, 'print_errors returns 0 when clean');
+	close $fh2;
 };
 
 subtest 'check prints to STDERR and dies cleanly' => sub {
@@ -126,7 +127,7 @@ subtest 'check prints to STDERR and dies cleanly' => sub {
 	$check->require('no_such_key');
 
 	my $err_buf = '';
-	open my $err_fh, '>', \$err_buf;
+	open my $err_fh, '>', \$err_buf or die $!;
 	local *STDERR = $err_fh;
 
 	my $died = eval { $check->check(); 1; };
@@ -238,8 +239,9 @@ subtest 'error accumulation and check()' => sub {
 	like($check->errors()->[1], qr/must be one of/, 'enum error message');
 	like($check->errors()->[2], qr/directory/, 'dir error message');
 
+	# STDERR is redirected only to keep the output clean; content is not asserted
 	my $err_buf = '';
-	open my $err_fh, '>', \$err_buf;
+	open my $err_fh, '>', \$err_buf or die $!;
 	local *STDERR = $err_fh;
 
 	my $died = eval { $check->check(); 1; };
