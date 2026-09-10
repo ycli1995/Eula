@@ -21,6 +21,7 @@ subtest 'new and init' => sub {
 
 # Test add
 subtest 'add' => sub {
+    local $Eula::DIR::Ordered = 0;
     my $tmp_dir = tempdir(CLEANUP => 1);
     
     my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
@@ -151,6 +152,7 @@ subtest 'fd with DFS' => sub {
 
 # Test mkdir recursive
 subtest 'mkdir recursive' => sub {
+    local $Eula::DIR::Ordered = 0;
     my $tmp_dir = tempdir(CLEANUP => 1);
     
     my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
@@ -217,6 +219,7 @@ subtest 'add without opts' => sub {
 
 # Test dump
 subtest 'dump' => sub {
+    local $Eula::DIR::Ordered = 0;
     my $tmp_dir = tempdir(CLEANUP => 1);
 
     my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
@@ -238,6 +241,7 @@ subtest 'dump' => sub {
 
 # Test rel
 subtest 'rel' => sub {
+    local $Eula::DIR::Ordered = 0;
     my $tmp_dir = tempdir(CLEANUP => 1);
 
     my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
@@ -275,6 +279,7 @@ subtest 'multi-level fd and path' => sub {
 
 # Test rebase
 subtest 'rebase' => sub {
+    local $Eula::DIR::Ordered = 0;
     my $tmp_dir = tempdir(CLEANUP => 1);
 
     my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});
@@ -295,6 +300,7 @@ subtest 'rebase' => sub {
 
 # Test tmp
 subtest 'tmp' => sub {
+    local $Eula::DIR::Ordered = 0;
     my $tmp_dir = tempdir(CLEANUP => 1);
 
     my $dir = Eula::DIR->new({wkdir => $tmp_dir, name => 'root', mkdir => 0});

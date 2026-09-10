@@ -319,7 +319,7 @@ subtest 'message' => sub {
     open my $fh, '>', \$output or die;
     my $old_fh = select($fh);
 
-    message('Info', ' test info');
+    message('Info', 'test info');
     like(
         $output,
         qr/\[.*\]\[.*Info.*\] test info/,
@@ -327,7 +327,7 @@ subtest 'message' => sub {
     );
 
     $output = '';
-    message('Error', ' test error');
+    message('Error', 'test error');
     like(
         $output,
         qr/\[.*\]\[.*Error.*\] test error/,
@@ -335,7 +335,7 @@ subtest 'message' => sub {
     );
 
     $output = '';
-    message('Warning', ' test warning');
+    message('Warning', 'test warning');
     like(
         $output,
         qr/\[.*\]\[.*Warning.*\] test warning/,

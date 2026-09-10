@@ -37,14 +37,14 @@ sub run_foo {
 
 sub sub_bar1 {
 	my $p = shift;
-	$p->dirs->add('dir1', { mkdir => 1 });
+	$p->dirs->add('dir1', { mkdir => 1, ordered => 0 });
 	$p->clean->add_clean($p->path('dir1') . '/foobar1.txt');
 	return ['touch ' . $p->path('dir1') . '/foobar1.txt'];
 }
 
 sub sub_bar2 {
 	my $p = shift;
-	$p->dirs->add('dir2', { mkdir => 1 });
+	$p->dirs->add('dir2', { mkdir => 1, ordered => 0 });
 	$p->upload->add('ln -sf ' . $p->path('dir2') . '/foobar2.txt ' . $p->path('upload'));
 	return ['touch ' . $p->path('dir2') . '/foobar2.txt'];
 }
@@ -269,7 +269,8 @@ subtest 'unsupported version dies' => sub {
 
 subtest 'check callback stops on failure' => sub {
 	my $tmp_dir = tempdir(CLEANUP => 1);
-	write_yaml("$tmp_dir/conf.yaml", "version : '1.0'\n");   # 缺 project_id
+	# conf 中未提供 sample；project_id 会被 Pipeline 补默认值，故改用 sample 触发校验失败
+	write_yaml("$tmp_dir/conf.yaml", "version : '1.0'\n");
 
 	my $p = Eula::Pipeline->new({
 		argv           => [ "$tmp_dir/conf.yaml", "$tmp_dir/out" ],
@@ -277,7 +278,7 @@ subtest 'check callback stops on failure' => sub {
 		check => sub {
 			my ($conf) = @_;
 			my $check = Eula::Check->new({ data => $conf, name => 't' });
-			$check->require('project_id');
+			$check->require('sample');
 			$check->check();   # 有错即 die
 		},
 		no_record => 1,
