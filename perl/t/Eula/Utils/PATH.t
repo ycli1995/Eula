@@ -9,51 +9,29 @@ use Cwd qw(abs_path);
 
 # Test real_path
 subtest 'real_path' => sub {
-    plan tests => 6;
-
     my $abs_path = abs_path($Bin);
-    is(
-        real_path($Bin),
-        $abs_path,
-        'real_path returns absolute path for existing directory'
-    );
-
     my $nonexistent = '/nonexistent/path/that/does/not/exist';
-    is(
-        real_path($nonexistent),
-        $nonexistent,
-        'real_path returns original path for non-existent path'
-    );
-
-    my $path_with_trailing = $Bin . '/';
-    is(
-        real_path($path_with_trailing),
-        $abs_path,
-        'real_path removes trailing slashes'
-    );
-
-    eval { real_path($nonexistent, {must_work => 1}); };
-    like(
-        $@,
-        qr/No such file or directory/,
-        'real_path dies when must_work=1 and path does not exist'
-    );
-
-    is(
-        real_path($Bin, {must_work => 1}),
-        $abs_path,
-        'real_path works with must_work=1 for existing path'
-    );
 
     my $tmp_dir = tempdir(CLEANUP => 1);
     my $tmp_file = "$tmp_dir/test_file.txt";
     open my $fh, '>', $tmp_file or die;
     close $fh;
-    is(
-        real_path($tmp_file),
-        abs_path($tmp_file),
-        'real_path returns absolute path for existing file'
+
+    my @cases = (
+        [$Bin,         undef,            $abs_path,           'real_path returns absolute path for existing directory'],
+        [$nonexistent, undef,            $nonexistent,        'real_path returns original path for non-existent path'],
+        ["$Bin/",      undef,            $abs_path,           'real_path removes trailing slashes'],
+        [$Bin,         {must_work => 1}, $abs_path,           'real_path works with must_work=1 for existing path'],
+        [$tmp_file,    undef,            abs_path($tmp_file), 'real_path returns absolute path for existing file'],
     );
+
+    foreach my $case (@cases) {
+        my ($path, $opts, $expected, $desc) = @{$case};
+        is(real_path($path, $opts), $expected, $desc);
+    }
+
+    eval { real_path($nonexistent, {must_work => 1}); };
+    like($@, qr/No such file or directory/, 'real_path dies when must_work=1 and path does not exist');
 };
 
 # Test rm_paths
@@ -92,8 +70,6 @@ subtest 'rm_paths' => sub {
 
 # Test cp_paths
 subtest 'cp_paths' => sub {
-    plan tests => 6;
-
     my $tmp_dir = tempdir(CLEANUP => 1);
 
     my $src_file = "$tmp_dir/source.txt";
@@ -132,8 +108,6 @@ subtest 'cp_paths' => sub {
 
 # Test empty_dir
 subtest 'empty_dir' => sub {
-    plan tests => 4;
-
     my $tmp_dir = tempdir(CLEANUP => 1);
 
     my $empty_dir = "$tmp_dir/empty";
@@ -174,43 +148,23 @@ subtest 'find_paths' => sub {
     open $fh, '>', "$data_dir/sub1/nested_b.log" or die; close $fh;
     open $fh, '>', "$data_dir/sub2/other.txt" or die; close $fh;
 
-    # Test 1: non-recursive, all matching items (files + dirs)
-    my $results = find_paths($data_dir, qr/^sub/);
-    is_deeply(
-        $results,
-        [map { "$data_dir/$_" } sort qw(sub1 sub2)],
-        'find_paths non-recursive matches directories'
+    my @cases = (
+        [qr/^sub/, undef, [qw(sub1 sub2)], 'find_paths non-recursive matches directories'],
+        [qr/\.txt$/, {files_only => 1}, [qw(file_a.txt file_b.txt)], 'find_paths files_only filters out directories'],
+        [qr/\.txt$/, {recursive => 1}, [qw(file_a.txt file_b.txt sub1/nested_a.txt sub2/other.txt)], 'find_paths recursive finds nested files'],
+        [qr/nested/, {recursive => 1, files_only => 1}, [qw(sub1/nested_a.txt sub1/nested_b.log)], 'find_paths recursive + files_only finds only nested files'],
+        [qr/nonexistent/, undef, [], 'find_paths returns empty array when no matches'],
     );
 
-    # Test 2: non-recursive, files_only
-    $results = find_paths($data_dir, qr/\.txt$/, {files_only => 1});
-    is_deeply(
-        $results,
-        [map { "$data_dir/$_" } sort qw(file_a.txt file_b.txt)],
-        'find_paths files_only filters out directories'
-    );
+    foreach my $case (@cases) {
+        my ($pattern, $opts, $expected, $desc) = @{$case};
+        is_deeply(
+            find_paths($data_dir, $pattern, $opts),
+            [map { "$data_dir/$_" } sort @{$expected}],
+            $desc
+        );
+    }
 
-    # Test 3: recursive, all items
-    $results = find_paths($data_dir, qr/\.txt$/, {recursive => 1});
-    is_deeply(
-        $results,
-        [map { "$data_dir/$_" } sort qw(file_a.txt file_b.txt sub1/nested_a.txt sub2/other.txt)],
-        'find_paths recursive finds nested files'
-    );
-
-    # Test 4: recursive + files_only
-    $results = find_paths($data_dir, qr/nested/, {recursive => 1, files_only => 1});
-    is_deeply(
-        $results,
-        [map { "$data_dir/$_" } sort qw(sub1/nested_a.txt sub1/nested_b.log)],
-        'find_paths recursive + files_only finds only nested files'
-    );
-
-    # Test 5: no matches
-    $results = find_paths($data_dir, qr/nonexistent/);
-    is_deeply($results, [], 'find_paths returns empty array when no matches');
-
-    # Test 6: non-existent directory dies
     eval { find_paths("$tmp_dir/nonexistent", qr/.*/); };
     like($@, qr/No such file or directory/, 'find_paths dies on non-existent directory');
 };
