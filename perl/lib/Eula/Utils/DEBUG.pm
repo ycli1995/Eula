@@ -17,6 +17,7 @@ our @EXPORT = qw(
     ftime
     get_omits
     is_instance_of
+    is_nonempty_string
     message
     omit_array
     omit_array_by_ranges
@@ -120,6 +121,17 @@ sub require_defined_opt {
 sub is_instance_of {
     my ($obj, $class) = @_;
     return blessed($obj) && $obj->isa($class);
+}
+
+# 判断标量是否为非空字符串：已定义、非引用、长度大于 0。
+# 注意：字符串 "0" 长度为 1，属于非空字符串（用 truthy 判断会误判为假）。
+sub is_nonempty_string {
+    my ($value) = @_;
+
+    return 0 unless (defined $value);
+    return 0 if (ref $value);
+
+    return length($value) ? 1 : 0;
 }
 
 sub require_class {

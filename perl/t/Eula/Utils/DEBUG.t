@@ -298,6 +298,25 @@ subtest 'is_instance_of' => sub {
     ok(!is_instance_of(undef, 'TestClass'), 'is_instance_of returns false for undef');
 };
 
+# Test is_nonempty_string
+subtest 'is_nonempty_string' => sub {
+    my @cases = (
+        ['hello', 1, 'returns true for non-empty string'],
+        ['0',     1, 'returns true for string "0" (non-empty though falsy)'],
+        [' ',     1, 'returns true for whitespace string'],
+        ['',      0, 'returns false for empty string'],
+        [undef,   0, 'returns false for undef'],
+        [{},      0, 'returns false for hashref'],
+        [[],      0, 'returns false for arrayref'],
+        [sub {},  0, 'returns false for coderef'],
+    );
+
+    foreach my $case (@cases) {
+        my ($value, $expected, $desc) = @{$case};
+        is(is_nonempty_string($value), $expected, "is_nonempty_string $desc");
+    }
+};
+
 # Test require_class
 subtest 'require_class' => sub {
     my $object = TestClass->new();
