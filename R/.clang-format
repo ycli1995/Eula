@@ -1,1 +1,54 @@
-/home/lyc/.clang-format
+BasedOnStyle: Google
+
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 80
+AccessModifierOffset: -2
+
+# ------------------------
+# parameters
+# ------------------------
+
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowAllArgumentsOnNextLine: false
+
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+BinPackParameters: false
+BinPackArguments: false
+AlwaysBreakAfterFunctionDeclarationName: true
+AlwaysBreakAfterReturnType: None
+BreakAfterReturnType: None
+PenaltyReturnTypeOnItsOwnLine: 10000
+AlwaysBreakBeforeMultilineStrings: true
+BreakBeforeParameters: Always
+AlignAfterOpenBracket: BlockIndent
+BreakBeforeClosingParen: Always
+
+# ------------------------
+# Brace
+# ------------------------
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterControlStatement: Never
+  AfterFunction: false
+  AfterClass: false
+  AfterStruct: false
+  AfterNamespace: false
+  SplitEmptyFunction: false
+  SplitEmptyRecord: false
+  SplitEmptyNamespace: false
+  AfterUnion: true
+  BeforeElse: false
+  BeforeCatch: true
+  BeforeLambdaBody: true
+
+
+# ------------------------
+# Closing Bracket
+# ------------------------
+PenaltyBreakBeforeClosingBracket: 0
+BreakBeforeClosingBrace: true
