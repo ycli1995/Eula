@@ -16,3 +16,8 @@ Imports:
     rlang,
     vctrs
 Config/roxygen2/version: 8.0.0
+Collate: 
+    'verbose.R'
+    'read_write.R'
+    'roxygen2-doc.R'
+    'zzz.R'
