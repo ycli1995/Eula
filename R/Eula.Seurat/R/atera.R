@@ -316,6 +316,18 @@
   result
 }
 
+.AteraReadFeatureInfo <- function(data.dir, feature.types = NULL) {
+  zip.file <- list.files(
+    path = data.dir,
+    pattern = "cell_feature_matrix.zarr.zip",
+    full.names = TRUE
+  )[1]
+  zidx <- .AteraZipIndex(zip.file)
+  con <- file(zip.file, "rb")
+  on.exit(close(con), add = TRUE)
+  .AteraReadFlatGroup(con, zidx, group.path = "var", columns = feature.types)
+}
+
 #' Decode a single feature (\code{X} row) sub-range \code{sr1:sr2} of the
 #' counts matrix into an in-memory sparse matrix, named/dimensioned
 #' consistently with the full matrix (all cells as columns)
