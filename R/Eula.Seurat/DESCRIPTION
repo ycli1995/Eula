@@ -1,0 +1,27 @@
+Package: Eula.Seurat
+Type: Package
+Title: What the Package Does (Short Line)
+Version: 1.0
+Date: 2026-12-17
+Author: Who wrote it
+Maintainer: Who to complain to <yourfault@somewhere.net>
+Description: More about what it does (maybe more than one line).
+License: MIT + file LICENSE
+Encoding: UTF-8
+Imports: 
+    future.apply,
+    progressr,
+    Rcpp (>= 1.1.2),
+    rlang,
+    Seurat (>= 6.0.0),
+    SeuratObject (>= 5.4.0),
+    zip
+LinkingTo: Rcpp, RcppEigen
+Roxygen: list(markdown = TRUE)
+Suggests: 
+    blosc,
+    BPCells,
+    RBioFormats,
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3
+Config/roxygen2/version: 8.1.0

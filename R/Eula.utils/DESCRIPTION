@@ -13,8 +13,10 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Imports: 
+    data.table,
     rlang,
-    vctrs
+    vctrs,
+    yaml
 Config/roxygen2/version: 8.0.0
 Collate: 
     'verbose.R'
