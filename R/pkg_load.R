@@ -26,6 +26,9 @@ install_pkg <- function(name, pkg_conf) {
   for (i in pkg_conf[[name]]$import) {
     install_pkg(i, pkg_conf = pkg_conf)
   }
-  remotes::install_local(name, dependencies = FALSE)
+  message("Building ", name)
+  tar.file <- pkgbuild::build(path = name)
+  message("Installing ", name)
+  install.packages(tar.file, repos = NULL, type = "source")
   invisible(NULL)
 }

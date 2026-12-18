@@ -1,27 +1,34 @@
 # Check whether large tests are enabled
-is_large_test_enabled <- function() {
-  test <- tolower(Sys.getenv("EULA_SEURAT_LARGE_TEST", "false"))
+is_large_test_enabled <- function(...) {
+  test <- tolower(Sys.getenv("EULA_SEURAT_LARGE_TEST", "true"))
   test == "true"
 }
 
 # Get the root directory of test data
 get_test_data_root <- function() {
-  root <- Sys.getenv("EULA_SEURAT_LARGE_TEST_DATA")
-  root <- normalizePath(root)
-  if (!nzchar(root)) {
-    stop("`EULA_SEURAT_LARGE_TEST_DATA` is not configured.", call. = FALSE)
+  old.wd <- getwd()
+  pkg.wd <- pkgload::pkg_path()
+  setwd(pkg.wd)
+  on.exit(setwd(old.wd))
+  root <- normalizePath("large_test_data")
+  if (dir.exists(root)) {
+    return(root)
   }
-  if (!dir.exists(root)) {
-    stop("`EULA_SEURAT_LARGE_TEST_DATA` does not exist: ", root, call. = FALSE)
-  }
-  root
+  invisible()
 }
 
 # Get a specific test data path
 get_test_data <- function(...) {
-  path <- file.path(get_test_data_root(), ...)
-  if (!file.exists(path)) {
-    stop("Test data does not exist: ", path, call. = FALSE)
+  if (!is_large_test_enabled()) {
+    return(invisible())
   }
-  normalizePath(path)
+  root <- get_test_data_root()
+  if (length(root) == 0) {
+    return(invisible())
+  }
+  path <- file.path(root, ...)
+  if (file.exists(path)) {
+    return(normalizePath(path))
+  }
+  invisible()
 }

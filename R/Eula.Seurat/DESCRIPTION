@@ -9,6 +9,7 @@ Description: More about what it does (maybe more than one line).
 License: MIT + file LICENSE
 Encoding: UTF-8
 Imports: 
+    Eula.utils,
     future.apply,
     progressr,
     Rcpp (>= 1.1.2),
@@ -21,7 +22,9 @@ Roxygen: list(markdown = TRUE)
 Suggests: 
     blosc,
     BPCells,
+    pkgload,
     RBioFormats,
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
 Config/roxygen2/version: 8.1.0
+Config/build/copy-method: copy

@@ -4,5 +4,8 @@ Eula.utils:
 Eula.matrix:
   import: [ Eula.utils ]
 
+Eula.Seurat:
+  import: [ Eula.utils ]
+
 Eula.CNV:
   import: [ Eula.utils, Eula.matrix ]

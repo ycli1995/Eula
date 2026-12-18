@@ -319,7 +319,7 @@
 .AteraReadFeatureInfo <- function(data.dir, feature.types = NULL) {
   zip.file <- list.files(
     path = data.dir,
-    pattern = "cell_feature_matrix.zarr.zip",
+    pattern = "csc_cell_feature_matrix.zarr.zip",
     full.names = TRUE
   )[1]
   zidx <- .AteraZipIndex(zip.file)
@@ -1284,12 +1284,12 @@
 .AteraMorphologyRegionToPixels <- function(handle, level, region, pixel.size) {
   d <- handle$dim[[level]]
   list(
-    x = to.pixels(region$x, d["x"], pixel.size),
-    y = to.pixels(region$y, d["y"], pixel.size)
+    x = .to.pixels(region$x, d["x"], pixel.size),
+    y = .to.pixels(region$y, d["y"], pixel.size)
   )
 }
 
-to.pixels <- function(um.range, size, pixel.size) {
+.to.pixels <- function(um.range, size, pixel.size) {
   if (is.null(um.range)) {
     return(NULL)
   }

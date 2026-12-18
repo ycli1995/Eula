@@ -222,6 +222,11 @@ read10xAtera <- function(
     )
   }, simplify = FALSE, USE.NAMES = TRUE)
 
+  data$var <- .AteraReadFeatureInfo(
+    data.dir, 
+    c("feature_id", "feature_name", "feature_type")
+  )
+
   metadata <- file.path(data.dir, "experiment.spatial")
   if (!file.exists(metadata) && requireNamespace("jsonlite", quietly = TRUE)) {
     return(data)
