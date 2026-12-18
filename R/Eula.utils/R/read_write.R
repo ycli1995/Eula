@@ -75,14 +75,14 @@ writeYAML <- function(x, file, handlers = NULL, ...) {
 #' @importFrom data.table fread
 #' @export
 readTable <- function(
-    file,
-    sep = "\t",
-    header = TRUE,
-    stringsAsFactors = FALSE,
-    row.names = NULL,
-    keep.row.names = TRUE,
-    data.table = FALSE,
-    ...
+  file,
+  sep = "\t",
+  header = TRUE,
+  stringsAsFactors = FALSE,
+  row.names = NULL,
+  keep.row.names = TRUE,
+  data.table = FALSE,
+  ...
 ) {
   df <- data.table::fread(
     file,
@@ -105,13 +105,13 @@ readTable <- function(
 
 #' @export
 writeTable <- function(
-    x,
-    file,
-    quote = FALSE,
-    sep = "\t",
-    row.names = FALSE,
-    col.names = TRUE,
-    ...
+  x,
+  file,
+  quote = FALSE,
+  sep = "\t",
+  row.names = FALSE,
+  col.names = TRUE,
+  ...
 ) {
   .check_dir(file)
   write.table(
