@@ -118,7 +118,10 @@ load10xAtera <- function(
   if (!is.null(data$metadata)) {
     Misc(atera.obj, "run_metadata") <- data$metadata
   }
-
+  if (!is.null(data$var)) {
+    atera.obj@misc$var <- data$var
+  }
+  
   extra.types <- intersect(names(slot.map), names(data$matrix))
   single.feature.types <- Filter(
     function(name) nrow(data$matrix[[name]]) == 1L,
@@ -178,8 +181,8 @@ load10xAtera <- function(
   atera.obj
 }
 
-
 #' @importFrom progressr progressor
+#' @export
 read10xAtera <- function(
   data.dir,
   outs = c("matrix", "centroids"),
@@ -221,11 +224,8 @@ read10xAtera <- function(
       stop("Unknown Atera input type: ", otype)
     )
   }, simplify = FALSE, USE.NAMES = TRUE)
-
-  data$var <- .AteraReadFeatureInfo(
-    data.dir, 
-    c("feature_id", "feature_name", "feature_type")
-  )
+  feature.types <- c("feature_id", "feature_name", "feature_type")
+  data$var <- .AteraReadFeatureInfo(data.dir, feature.types)
 
   metadata <- file.path(data.dir, "experiment.spatial")
   if (!file.exists(metadata) && requireNamespace("jsonlite", quietly = TRUE)) {

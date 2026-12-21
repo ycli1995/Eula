@@ -12,12 +12,10 @@ Imports:
     Eula.utils,
     future.apply,
     progressr,
-    Rcpp (>= 1.1.2),
     rlang,
     Seurat (>= 6.0.0),
     SeuratObject (>= 5.4.0),
     zip
-LinkingTo: Rcpp, RcppEigen
 Roxygen: list(markdown = TRUE)
 Suggests: 
     blosc,

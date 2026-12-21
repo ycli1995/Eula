@@ -30,7 +30,7 @@ test_that("subsetObj subsets the cells of a `StdAssay`", {
   expect_identical(colnames(out), use.cells)
   expect_identical(rownames(out), features)
   expect_equal(dim(out), c(length(features), length(use.cells)))
-  for (layer in Layers(out)) {
+  for (layer in SeuratObject::Layers(out)) {
     expect_equal(
       SeuratObject::LayerData(out, layer = layer),
       SeuratObject::LayerData(assay, layer = layer)[, use.cells, drop = FALSE]

@@ -3,6 +3,7 @@
 S3method(subsetObj,StdAssay)
 export(MergeObject)
 export(load10xAtera)
+export(read10xAtera)
 export(subsetObj)
 importClassesFrom(SeuratObject,StdAssay)
 importFrom(Eula.utils,readRDX)

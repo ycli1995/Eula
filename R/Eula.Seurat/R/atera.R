@@ -228,7 +228,7 @@
 ) {
   zip.file <- list.files(
     path = data.dir,
-    pattern = "cell_feature_matrix.zarr.zip",
+    pattern = "csc_cell_feature_matrix.zarr.zip",
     full.names = TRUE
   )[1]
   zidx <- .AteraZipIndex(zip.file)
