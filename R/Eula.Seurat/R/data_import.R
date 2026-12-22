@@ -1,3 +1,4 @@
+
 #' @importFrom SeuratObject AddMetaData Cells CreateAssay5Object CreateCentroids
 #'                          CreateFOV CreateMolecules CreateSegmentation
 #'                          CreateSeuratObject Misc<- 
@@ -255,7 +256,7 @@ read10xAtera <- function(
   pmtx <- progressor()
   pmtx(message = "Reading counts matrix", class = "sticky", amount = 0)
 
-  bpcells.dir <- .AteraResolveBPCellsDir(bpcells.dir, data.dir)
+  bpcells.dir <- .ResolveBPCellsDir(bpcells.dir, data.dir, prefix = "atera")
   result <- .AteraReadCountsMatrix(
     data.dir = data.dir,
     feature.types = feature.types,
@@ -368,5 +369,304 @@ read10xAtera <- function(
 
   pmorph(type = "finish")
 
+  result
+}
+
+#' Read a 10x Genomics feature-barcode matrix directory
+#'
+#' Reads one Cell Ranger / Space Ranger MEX directory with the same
+#' feature/barcode selection rules as \code{\link[Seurat]{Read10X}}: feature
+#' names are taken from column \code{gene.column} of \code{features.tsv.gz}
+#' (or of the pre-v3 \code{genes.tsv}), \code{NA} feature names fall back to
+#' the opposite column, \code{unique.features} makes feature names unique,
+#' cell names are taken from column \code{cell.column} of
+#' \code{barcodes.tsv[.gz]}, and a features file that declares several feature
+#' types yields one matrix per type.
+#'
+#' The matrix itself is either loaded into memory, or -- when
+#' \code{bpcells.dir} asks for it -- streamed into an on-disk \code{BPCells}
+#' matrix directory and returned as a lazily evaluated \code{BPCells}
+#' \code{IterableMatrix}. The \code{BPCells} backend never materializes the
+#' whole matrix in memory, which is the only practical option for MEX
+#' directories carrying hundreds of millions to billions of non-zero entries.
+#'
+#' @param data.dir Path to a single 10x MEX directory, i.e. one holding
+#'   \code{matrix.mtx[.gz]}, \code{barcodes.tsv[.gz]} and
+#'   \code{features.tsv.gz} (or \code{genes.tsv}).
+#' @param gene.column Column of \code{features.tsv.gz}/\code{genes.tsv} used
+#'   as feature names; \code{2} (gene symbols) by default.
+#' @param cell.column Column of \code{barcodes.tsv[.gz]} used as cell names;
+#'   only relevant for multi-column barcode files.
+#' @param unique.features Make feature names unique via \code{make.unique()},
+#'   i.e. duplicated names get \code{.1}, \code{.2}, ... suffixes. With
+#'   \code{FALSE} duplicates are kept as they are; the on-disk backend still
+#'   attaches the (duplicated) feature names, where
+#'   \code{Seurat::Read10X()} drops the names altogether.
+#' @param bpcells.dir Matrix backend selector, resolved by
+#'   \code{.ResolveBPCellsDir()} exactly like every other loader of the
+#'   package. \code{FALSE} (default) loads the whole matrix into memory
+#'   through \code{Seurat::Read10X()} and never requires \code{BPCells}.
+#'   \code{NULL} asks for the session's default on-disk cache,
+#'   \code{tempdir()/read10xMtx_bpcells/<data.dir>}, and falls back to
+#'   in-memory loading with a one-time message when \code{BPCells} is not
+#'   installed. Any given path is used verbatim as the cache root. The matrix
+#'   itself is written to
+#'   \code{<bpcells.dir>/matrix_gene<N>_cell<M>_<unique|dup>}, the naming
+#'   options being part of the directory name so that reads differing in them
+#'   get their own cache instead of invalidating each other; a complete matrix
+#'   directory already present there is reused instead of being rewritten, so
+#'   repeated reads of one MEX directory share its cache.
+#'
+#' @return A \code{dgCMatrix} when the matrix is loaded into memory, or a
+#'   \code{BPCells} \code{IterableMatrix} when an on-disk backend is
+#'   requested. If the features file declares more than one feature type, a
+#'   named list holding one such matrix per type is returned instead, with
+#'   \code{"Gene Expression"} first.
+#'
+#' @importFrom Seurat Read10X
+#' @export
+read10xMtx <- function(
+  data.dir,
+  gene.column = 2,
+  cell.column = 1,
+  unique.features = TRUE,
+  bpcells.dir = FALSE
+) {
+  if (!is.character(data.dir) || length(data.dir) != 1L) {
+    stop("'data.dir' must be a single directory path")
+  }
+  data.dir <- tools::file_path_as_absolute(data.dir)
+  if (!isFALSE(bpcells.dir) && !is.null(bpcells.dir)) {
+    if (!is.character(bpcells.dir) || length(bpcells.dir) != 1L) {
+      stop("'bpcells.dir' must be FALSE, NULL, or a single directory path")
+    }
+  }
+
+  # Resolve the backend once, with the package-wide bpcells.dir policy: FALSE
+  # opts out of BPCells entirely, NULL asks for the session's default cache
+  # directory (falling back to memory when BPCells is missing), and an
+  # explicit path is used verbatim -- see .ResolveBPCellsDir for the details,
+  # including the one-time warning and the BPCells requirement.
+  bpcells.dir <- .ResolveBPCellsDir(
+    bpcells.dir = bpcells.dir,
+    data.dir = data.dir,
+    prefix = "read10xMtx"
+  )
+
+  # In-memory backend: nothing to reimplement, Seurat::Read10X already is the
+  # reference implementation of the feature/barcode rules documented above.
+  if (is.null(bpcells.dir)) {
+    return(
+      Read10X(
+        data.dir = data.dir,
+        gene.column = gene.column,
+        cell.column = cell.column,
+        unique.features = unique.features
+      )
+    )
+  }
+
+  paths <- .read10xMtxPaths(data.dir)
+  features <- .read10xMtxFeatures(
+    path = paths$features,
+    gene.column = gene.column,
+    unique.features = unique.features
+  )
+  cells <- .read10xMtxBarcodes(
+    path = paths$barcodes,
+    cell.column = cell.column
+  )
+
+  dir.create(bpcells.dir, showWarnings = FALSE, recursive = TRUE)
+  # The naming options are part of the directory name: they decide the row and
+  # column names stored in the cache, so reads differing in them must not
+  # share (and thereby silently overwrite) one matrix directory.
+  cache.path <- file.path(
+    bpcells.dir,
+    paste0(
+      "matrix_gene", gene.column,
+      "_cell", cell.column,
+      if (isTRUE(unique.features)) "_unique" else "_dup"
+    )
+  )
+  if (file.exists(file.path(cache.path, "version"))) {
+    message("Reusing BPCells matrix at ", cache.path)
+    mat <- BPCells::open_matrix_dir(dir = cache.path)
+    if (nrow(mat) != length(features$labels) || ncol(mat) != length(cells)) {
+      stop(
+        "BPCells matrix at ", cache.path, " does not match ", data.dir,
+        " (expected ", length(features$labels), " x ", length(cells),
+        ", found ", nrow(mat), " x ", ncol(mat), "); remove it to re-import"
+      )
+    }
+  } else {
+    if (dir.exists(cache.path)) {
+      stop(
+        cache.path, " exists but is not a complete BPCells matrix directory; ",
+        "remove it to re-import"
+      )
+    }
+    message("Writing BPCells matrix to ", cache.path)
+    mat <- BPCells::import_matrix_market(
+      mtx_path = paths$matrix,
+      outdir = cache.path,
+      row_names = features$labels,
+      col_names = cells
+    )
+  }
+
+  .read10xMtxSplitByType(mat = mat, types = features$types)
+}
+
+#' Locate the matrix, features and barcodes files of a 10x MEX directory
+#'
+#' Pre-v3 directories hold uncompressed \code{matrix.mtx}/\code{barcodes.tsv}
+#' plus \code{genes.tsv}, everything from v3 on is gzipped.
+#'
+#' @return A list with elements \code{matrix}, \code{features} and
+#'   \code{barcodes} (file paths).
+#'
+#' @keywords internal
+#' @noRd
+.read10xMtxPaths <- function(data.dir) {
+  gene.loc <- file.path(data.dir, "genes.tsv")
+  pre.ver3 <- file.exists(gene.loc)
+  paths <- if (pre.ver3) {
+    list(
+      matrix = file.path(data.dir, "matrix.mtx"),
+      features = gene.loc,
+      barcodes = file.path(data.dir, "barcodes.tsv")
+    )
+  } else {
+    list(
+      matrix = file.path(data.dir, "matrix.mtx.gz"),
+      features = file.path(data.dir, "features.tsv.gz"),
+      barcodes = file.path(data.dir, "barcodes.tsv.gz")
+    )
+  }
+  # One check per required file, in the same order and with the same wording
+  # as Seurat::Read10X
+  missing.msg <- c(
+    barcodes = "Barcode file missing. Expecting ",
+    features = "Gene name or features file missing. Expecting ",
+    matrix = "Expression matrix file missing. Expecting "
+  )
+  for (kind in names(missing.msg)) {
+    if (!file.exists(paths[[kind]])) {
+      stop(missing.msg[[kind]], basename(paths[[kind]]))
+    }
+  }
+  paths
+}
+
+.read10xTsv <- function(path) {
+  data <- if (requireNamespace("data.table", quietly = TRUE)) {
+    data.table::fread(path, header = FALSE, data.table = FALSE)
+  } else {
+    read.delim(path, header = FALSE, stringsAsFactors = FALSE)
+  }
+  data
+}
+
+#' Read the cell names of a 10x MEX directory
+#'
+#' @return A character vector of cell names, in matrix column order.
+#'
+#' @keywords internal
+#' @noRd
+.read10xMtxBarcodes <- function(path, cell.column = 1) {
+  barcodes <- .read10xTsv(path)
+  cells <- barcodes[[cell.column]]
+  if (anyNA(cells)) {
+    stop(
+      "Cell names in ", basename(path), " contain NA in column ",
+      cell.column
+    )
+  }
+  as.character(cells)
+}
+
+#' Read the feature names (and feature types) of a 10x MEX directory
+#'
+#' Mirrors the naming rules of \code{Seurat::Read10X}: \code{NA} names are
+#' replaced by the opposite column, and \code{unique.features} applies
+#' \code{make.unique()} to the full vector *before* any per-type split, so the
+#' names are identical to the ones \code{Seurat::Read10X} would produce.
+#'
+#' @return A list with elements \code{labels} (character vector of feature
+#'   names, in matrix row order) and \code{types} (a factor holding the third
+#'   features column, or \code{NULL} when the file has at most two columns).
+#'
+#' @keywords internal
+#' @noRd
+.read10xMtxFeatures <- function(path, gene.column = 2, unique.features = TRUE) {
+  features <- .read10xTsv(path)
+  if (gene.column > ncol(features)) {
+    stop(
+      "gene.column was set to ", gene.column, " but ", basename(path),
+      " only has ", ncol(features), " columns.",
+      " Try setting the gene.column argument to a value <= to ",
+      ncol(features), "."
+    )
+  }
+  labels <- as.character(features[[gene.column]])
+  na.labels <- is.na(labels)
+  if (any(na.labels)) {
+    warning(
+      "Some features names are NA. Replacing NA names with ID from the ",
+      "opposite column requested",
+      call. = FALSE,
+      immediate. = TRUE
+    )
+    replacement <- if (gene.column == 2L) 1L else 2L
+    labels[na.labels] <- as.character(features[[replacement]][na.labels])
+  }
+  if (unique.features) {
+    labels <- make.unique(labels)
+  }
+  list(
+    labels = labels,
+    types = if (ncol(features) > 2L) factor(features[[3]]) else NULL
+  )
+}
+
+#' Split one MEX matrix into one matrix per feature type
+#'
+#' Cells from \code{features.tsv.gz} for multi-modal 10x runs (e.g. gene
+#' expression plus antibody capture) are stored as a single matrix whose rows
+#' carry the feature type. \code{Seurat::Read10X} returns such a matrix as a
+#' list of matrices, one per type; this does the same for either backend, and
+#' leaves single-type data untouched.
+#'
+#' @return \code{mat} itself, or a named list of row-subsets of \code{mat}
+#'   (same backend as \code{mat}), \code{"Gene Expression"} first.
+#'
+#' @keywords internal
+#' @noRd
+.read10xMtxSplitByType <- function(mat, types) {
+  if (is.null(types)) {
+    return(mat)
+  }
+  lvls <- levels(types)
+  if (length(lvls) < 2L) {
+    return(mat)
+  }
+  if ("Protein Expression" %in% lvls) {
+    message(
+      "Xenium protein expression detected, but no scaling factor is ",
+      "supplied with the MEX matrices (vs HDF5). The loaded matrix is ",
+      "scaled by a constant from the original values."
+    )
+  }
+  message(
+    "10X data contains more than one type and is being returned as a list ",
+    "containing matrices of each type."
+  )
+  expr.name <- "Gene Expression"
+  if (expr.name %in% lvls) {
+    lvls <- c(expr.name, setdiff(lvls, expr.name))
+  }
+  result <- lapply(lvls, function(lvl) mat[types == lvl, ])
+  names(result) <- lvls
   result
 }
