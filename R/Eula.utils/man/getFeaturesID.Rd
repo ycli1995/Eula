@@ -3,40 +3,64 @@
 \name{getFeaturesID}
 \alias{getFeaturesID}
 \alias{getFeaturesID.data.frame}
-\title{Look up canonical gene IDs in a feature table}
+\alias{getFeaturesName}
+\alias{getFeaturesName.data.frame}
+\title{Look up features in a feature table}
 \usage{
 getFeaturesID(object, features, ...)
 
 \method{getFeaturesID}{data.frame}(object, features, uniq = FALSE, keep.not.found = FALSE, ...)
+
+getFeaturesName(object, features, ...)
+
+\method{getFeaturesName}{data.frame}(
+  object,
+  features,
+  use = "name",
+  uniq = FALSE,
+  keep.not.found = FALSE,
+  ...
+)
 }
 \arguments{
 \item{object}{A data frame with the character columns \code{id}, \code{name},
-\code{unique_name} and \code{merge_name}, and the canonical gene IDs as its row names.}
+\code{unique_name} and \code{merge_name}, and the canonical gene IDs as its row
+names.}
 
 \item{features}{A character vector of gene IDs or gene names to look up.}
 
 \item{...}{Arguments passed to other methods.}
 
-\item{uniq}{Logical. If \code{TRUE}, only the first matched row name is returned
-for a feature matching several rows, otherwise every match is returned.}
+\item{uniq}{Logical. If \code{TRUE}, only the first matched row is returned for a
+feature matching several rows, otherwise every match is returned.}
 
 \item{keep.not.found}{Logical. If \code{TRUE}, features without any match are kept
 in place in the output, otherwise they are dropped. Either way a warning
 lists the features that could not be found.}
+
+\item{use}{A single column name of \code{object} whose values \code{getFeaturesName()}
+returns. Any column can be used, not only the four key columns, and the
+values are always returned as a character vector.}
 }
 \value{
-A named character vector of row names of \code{object}, in the order of \code{features}.
-The names record the input feature each returned ID comes from, so a feature
-matching several rows yields its name several times. Unmatched features are
-absent from the output unless \code{keep.not.found = TRUE}, in which case they are
-returned unchanged (and \code{NA} stays \code{NA}).
+A named character vector in the order of \code{features}: the row names of
+\code{object} for \code{getFeaturesID()}, the values of the \code{use} column for
+\code{getFeaturesName()}. The names record the input feature each returned
+value comes from, so a feature matching several rows yields its name
+several times and the result is then longer than \code{features}. Unmatched
+features are absent from the output unless \code{keep.not.found = TRUE}, in
+which case they are returned unchanged (and \code{NA} stays \code{NA}). An empty
+\code{features} gives an empty vector.
 }
 \description{
-Match \code{features} against a feature table and return the row names of the
-matched rows, which are expected to be the canonical gene IDs. Matching is
-case-insensitive and always follows the same priority: row names, then \code{id},
-then \code{name}, then \code{unique_name}, then \code{merge_name}. Once a feature matches one
-level, the lower levels are not searched any more.
+Match \code{features} against a feature table and return, in the order of
+\code{features}, either the row names of the matched rows
+(\code{getFeaturesID()}, the canonical gene IDs) or the values of one column of
+those rows (\code{getFeaturesName()}, the gene symbols of the \code{name} column by
+default). Matching is case-insensitive and always follows the same
+priority: row names, then \code{id}, then \code{name}, then \code{unique_name}, then
+\code{merge_name}. Once a feature matches one level, the lower levels are not
+searched any more.
 }
 \examples{
 ref <- data.frame(
@@ -49,4 +73,7 @@ ref <- data.frame(
 
 getFeaturesID(ref, c("TP53", "cd3e", "NOT-A-GENE"))
 getFeaturesID(ref, c("TP53", "NOT-A-GENE"), keep.not.found = TRUE)
+
+getFeaturesName(ref, c("ENSG00000141510", "cd3e"))
+getFeaturesName(ref, "TP53", use = "id")
 }

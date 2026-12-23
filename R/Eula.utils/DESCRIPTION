@@ -21,6 +21,7 @@ Config/roxygen2/version: 8.1.0
 Collate: 
     'verbose.R'
     'check.R'
+    'factor.R'
     'features.R'
     'read_write.R'
     'roxygen2-doc.R'

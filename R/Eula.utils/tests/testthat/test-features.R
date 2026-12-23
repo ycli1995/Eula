@@ -146,7 +146,7 @@ test_that("getFeaturesID: symbols with punctuation", {
 })
 
 test_that("getFeaturesID: row names built with make.unique()", {
-  # This is the layout Seurat::Read10X returns, 
+  # This is the layout Seurat::Read10X returns,
   # where a symbol ranks as a row name
   object <- reference_table("name")
   expect_identical(
@@ -220,7 +220,7 @@ test_that("getFeaturesID: order and names preserved", {
 
   # non-character input is coerced through `as.character()`
   expect_identical(
-    unname(getFeaturesID(object, factor("TP53"))), 
+    unname(getFeaturesID(object, factor("TP53"))),
     "ENSG00000141510"
   )
 
@@ -292,4 +292,183 @@ test_that("getFeaturesID: input validation", {
   # only the data.frame method exists
   expect_error(getFeaturesID("TP53", "TP53"))
   expect_error(getFeaturesID(as.matrix(object), "TP53"))
+})
+
+test_that("getFeaturesName: default column", {
+  object <- reference_table("id")
+
+  # ground truth: the `name` of the row every key stands for, read off the table
+  # itself so that the value keeps the case the table stores
+  cases <- c(
+    ENSG00000141510 = object$name[object$id == "ENSG00000141510"],
+    ensg00000285508 = object$name[object$id == "ENSG00000285508"],
+    TP53 = object$name[object$id == "ENSG00000141510"],
+    cd3e = object$name[object$id == "ENSG00000198851"]
+  )
+  out <- getFeaturesName(object, names(cases))
+  expect_type(out, "character")
+  expect_identical(unname(out), unname(cases))
+  expect_identical(names(out), names(cases))
+
+  # the order follows the input, not the table
+  expect_identical(
+    unname(getFeaturesName(object, rev(names(cases)))),
+    rev(unname(cases))
+  )
+})
+
+test_that("getFeaturesName: use points to any column", {
+  object <- reference_table("id")
+
+  # every column can be projected, including the ones outside the key set. The
+  # matched rows come from getFeaturesID() and are read as characters, so that
+  # a factor column would not change the type of the expectation.
+  features <- c("TP53", "mkks", "CTC-338M12.4", "ENSG00000198851")
+  ids <- getFeaturesID(object, features, uniq = TRUE)
+  for (col in colnames(object)) {
+    out <- getFeaturesName(object, features, use = col, uniq = TRUE)
+    ans <- as.character(object[ids, col])
+    expect_identical(unname(out), unname(ans), label = col)
+  }
+})
+
+test_that("getFeaturesName: values are always characters", {
+  object <- reference_table("id")
+
+  # a numeric annotation column is coerced, its value is not returned as is
+  object$rank <- seq_len(nrow(object))
+  expect_identical(
+    unname(getFeaturesName(object, "TP53", use = "rank")),
+    as.character(object$rank[object$id == "ENSG00000141510"])
+  )
+
+  # a factor column answers with its label, not with its level number
+  object$keep <- factor(ifelse(object$id == "ENSG00000141510", "yes", "no"))
+  expect_identical(
+    unname(getFeaturesName(object, "TP53", use = "keep")),
+    "yes"
+  )
+
+  # a missing value in the column is returned as `NA`: the gene is found and
+  # only its annotation is unknown, which is not the same as an unknown gene
+  object$note <- NA_character_
+  expect_identical(
+    unname(getFeaturesName(object, "TP53", use = "note")),
+    NA_character_
+  )
+})
+
+test_that("getFeaturesName: one feature matching several rows", {
+  object <- reference_table("id")
+
+  # three rows answer to MKKS and all three are named MKKS, in file order
+  out <- getFeaturesName(object, "MKKS")
+  expect_identical(unname(out), object$name[object$name == "MKKS"])
+  expect_identical(names(out), rep("MKKS", 3L))
+
+  # every matched row is projected, not only the first one: the three rows carry
+  # different Gene IDs, so a value taken from the wrong row would show up here
+  expect_identical(
+    unname(getFeaturesName(object, "MKKS", use = "id")),
+    object$id[object$name == "MKKS"]
+  )
+
+  # uniq keeps the first row in file order
+  expect_identical(
+    unname(getFeaturesName(object, "MKKS", use = "id", uniq = TRUE)),
+    object$id[object$name == "MKKS"][1L]
+  )
+
+  # a feature repeated in the input is looked up once per occurrence
+  out <- getFeaturesName(object, rep("MKKS", 3L), use = "id", uniq = TRUE)
+  expect_identical(unname(out), rep(object$id[object$name == "MKKS"][1L], 3L))
+  expect_identical(names(out), rep("MKKS", 3L))
+
+  out <- getFeaturesName(object, rep("MKKS", 3L), use = "id")
+  ans <- rep(getFeaturesName(object, "MKKS", use = "id"), 3L)
+  expect_identical(out, ans)
+  expect_length(out, length(object$id[object$name == "MKKS"]) * 3L)
+})
+
+test_that("getFeaturesName: values come from the table", {
+  object <- reference_table("name")
+
+  # a query answered by a row name reports the `name` of that row, so the
+  # make.unique() suffix is not handed back as a symbol
+  expect_identical(unname(getFeaturesName(object, "MKKS.1")), "MKKS")
+
+  # the case of the query never leaks into the value
+  expect_identical(unname(getFeaturesName(object, "mkks.2")), "MKKS")
+})
+
+test_that("getFeaturesName: unmatched features", {
+  object <- reference_table("id")
+
+  # dropped by default and kept in place on request, named by the input either
+  # way
+  features <- c("TP53", "NO-SUCH-GENE", "CD3E")
+  found <- c(1L, 3L)
+  expect_warning(out <- getFeaturesName(object, features))
+  expect_identical(unname(out), features[found])
+  expect_identical(names(out), features[found])
+
+  expect_warning(
+    out <- getFeaturesName(object, features, keep.not.found = TRUE)
+  )
+  expect_identical(unname(out), features)
+  expect_identical(names(out), features)
+
+  # a feature kept in place is the input string, whatever column is returned
+  features <- c("TP53", "X9")
+  expect_warning(
+    out <- getFeaturesName(object, features, use = "id", keep.not.found = TRUE)
+  )
+  expect_identical(unname(out)[2L], "X9")
+
+  # `NA` stays `NA` instead of turning into a fake name
+  expect_warning(
+    res <- getFeaturesName(object, c("TP53", NA), keep.not.found = TRUE)
+  )
+  expect_identical(unname(res)[1L], "TP53")
+  expect_true(is.na(res[2L]))
+
+  # nothing found at all still returns a character vector
+  expect_warning(res <- getFeaturesName(object, c("X1", "X2")))
+  expect_length(res, 0L)
+})
+
+test_that("getFeaturesName: empty input", {
+  object <- reference_table("id")
+
+  expect_identical(getFeaturesName(object, character(0)), character(0))
+  expect_identical(getFeaturesName(object, NULL), character(0))
+})
+
+test_that("getFeaturesName: input validation", {
+  object <- reference_table("id")
+
+  # `use` must name exactly one existing column
+  expect_error(getFeaturesName(object, "TP53", use = "no_such_column"))
+  expect_error(getFeaturesName(object, "TP53", use = c("name", "id")))
+  expect_error(getFeaturesName(object, "TP53", use = NA_character_))
+  expect_error(getFeaturesName(object, "TP53", use = character(0)))
+  expect_error(getFeaturesName(object, "TP53", use = 1L))
+
+  # the four key columns and the row names are still required, `use` does not
+  # lift them
+  for (col in c("id", "name", "unique_name", "merge_name")) {
+    expect_error(
+      getFeaturesName(object[, setdiff(names(object), col)], "TP53"),
+      label = col
+    )
+  }
+
+  no.row.names <- reference_table("id")
+  rownames(no.row.names) <- NULL
+  expect_error(getFeaturesName(no.row.names, "TP53"))
+
+  # only the data.frame method exists
+  expect_error(getFeaturesName(data.table::as.data.table(object), "TP53"))
+  expect_error(getFeaturesName("TP53", "TP53"))
+  expect_error(getFeaturesName(as.matrix(object), "TP53"))
 })
